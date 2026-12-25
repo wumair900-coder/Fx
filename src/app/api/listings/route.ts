@@ -2,6 +2,8 @@ import { attachBiases, getMarketSnapshot } from "@/lib/market";
 import type { Direction, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);

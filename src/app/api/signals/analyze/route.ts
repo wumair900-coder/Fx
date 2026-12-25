@@ -3,6 +3,8 @@ import { persistSignals } from "@/lib/store";
 import type { Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
@@ -17,7 +19,11 @@ export async function GET(request: Request) {
         { status: 422 },
       );
     }
-    await persistSignals([result.signal], "manual");
+    try {
+      await persistSignals([result.signal], "manual");
+    } catch {
+      // History persistence must not block live signal delivery.
+    }
     return Response.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Analysis failed";
