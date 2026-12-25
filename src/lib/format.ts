@@ -40,15 +40,16 @@ export function formatCompact(value: number): string {
 export function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("en-GB", {
+  return `${d.toLocaleString("en-GB", {
     hour12: false,
+    timeZone: "UTC",
     year: "numeric",
     month: "short",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-  });
+  })} UTC`;
 }
 
 export function signedClass(value: number): string {

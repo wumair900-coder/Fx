@@ -20,12 +20,24 @@ type HistorySignal = Signal & { status: string; createdAt: string };
 
 const REFRESH_SECONDS = 60;
 
-export default function Terminal() {
+export default function Terminal({
+  initialOverview = null,
+  initialMeta = null,
+  initialSignals = [],
+  initialError = null,
+  initialPending = false,
+}: {
+  initialOverview?: MarketOverview | null;
+  initialMeta?: SourceMeta | null;
+  initialSignals?: Signal[];
+  initialError?: string | null;
+  initialPending?: boolean;
+}) {
   const [view, setView] = useState<View>("signals");
   const [tf, setTf] = useState<Timeframe>("1h");
-  const [overview, setOverview] = useState<MarketOverview | null>(null);
-  const [meta, setMeta] = useState<SourceMeta | null>(null);
-  const [signals, setSignals] = useState<Signal[]>([]);
+  const [overview, setOverview] = useState<MarketOverview | null>(initialOverview);
+  const [meta, setMeta] = useState<SourceMeta | null>(initialMeta);
+  const [signals, setSignals] = useState<Signal[]>(initialSignals);
   const [listings, setListings] = useState<Listing[]>([]);
   const [history, setHistory] = useState<HistorySignal[]>([]);
   const [summary, setSummary] = useState<{
@@ -39,9 +51,9 @@ export default function Terminal() {
   const [selected, setSelected] = useState<Signal | null>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [chartTf, setChartTf] = useState<Timeframe>("1h");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialPending || (!initialSignals.length && !initialError));
   const [scanning, setScanning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [countdown, setCountdown] = useState(REFRESH_SECONDS);
   const [session, setSession] = useState<{ verified: boolean; name: string; email: string } | null>(null);
   const [query, setQuery] = useState("");
@@ -76,7 +88,9 @@ export default function Terminal() {
         const res = await fetch(`/api/signals/daily?tf=${tf}${refresh ? "&refresh=1" : ""}`, { cache: "no-store" });
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || "Signal scan failed");
-        setSignals(json.signals || []);
+        const nextSignals = json.signals || [];
+        if (!nextSignals.length) throw new Error(json.error || "Daily scan returned no signals");
+        setSignals(nextSignals);
         if (json.overview) setOverview(json.overview);
         if (json.meta) setMeta(json.meta);
         setError(null);
@@ -221,9 +235,14 @@ export default function Terminal() {
     return { qty, notional, margin, maxLoss, profit, riskAmount };
   }, [calc]);
 
-  const sourceClass = meta?.source === "live" ? "live" : meta?.source === "cached" ? "cached" : "fallback";
-  const sourceLabel =
-    meta?.source === "live" ? "Live from MEXC" : meta?.source === "cached" ? "Cached MEXC" : "Fallback cache";
+  const sourceClass = !meta ? "cached" : meta.source === "live" ? "live" : meta.source === "cached" ? "cached" : "fallback";
+  const sourceLabel = !meta
+    ? "Loading market"
+    : meta.source === "live"
+      ? "Live from MEXC"
+      : meta.source === "cached"
+        ? "Cached MEXC"
+        : "Fallback cache";
 
   return (
     <div className="app-shell">
@@ -324,6 +343,9 @@ export default function Terminal() {
                 </div>
               </div>
               {loading && !signals.length ? <div className="loading">Scanning liquid MEXC USDT-M perpetuals…</div> : null}
+              {!loading && !signals.length ? (
+                <div className="empty">No daily signals are available yet. Rescan after MEXC candle data loads.</div>
+              ) : null}
               <div className="grid-signals">
                 {signals.map((signal) => (
                   <SignalCard key={signal.id} signal={signal} defaultOpen />

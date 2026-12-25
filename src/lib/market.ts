@@ -1,4 +1,4 @@
-import { mapLimit, readCache, writeCache } from "./cache";
+import { mapLimit, readCache, withInflight, writeCache } from "./cache";
 import { analyzeCandles } from "./engine";
 import { getContractDetails, getKlines, getTickers, isActiveContract, isActiveUsdtPerpetual } from "./mexc";
 import type {
@@ -165,8 +165,19 @@ export async function attachBiases(listings: Listing[], timeframe: Timeframe, li
 export async function scanDailySignals(timeframe: Timeframe, force = false) {
   const cacheKey = `daily:${timeframe}`;
   if (!force) {
-    const cached = readCache<{ signals: Signal[]; meta: SourceMeta; scanned: number }>(cacheKey);
-    if (cached?.fresh) {
+    const cached = readCache<{ signals: Signal[]; meta: SourceMeta; scanned: number; overview: MarketOverview }>(cacheKey);
+    if (cached?.fresh && cached.value.signals.length) {
+      return { ...cached.value, meta: { ...cached.value.meta, source: "cached" as const, live: false, stale: true } };
+    }
+  }
+
+  return withInflight(`scan:${cacheKey}:${force ? "1" : "0"}`, () => runDailyScan(timeframe, force, cacheKey));
+}
+
+async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: string) {
+  if (!force) {
+    const cached = readCache<{ signals: Signal[]; meta: SourceMeta; scanned: number; overview: MarketOverview }>(cacheKey);
+    if (cached?.fresh && cached.value.signals.length) {
       return { ...cached.value, meta: { ...cached.value.meta, source: "cached" as const, live: false, stale: true } };
     }
   }
@@ -205,6 +216,6 @@ export async function scanDailySignals(timeframe: Timeframe, force = false) {
     live: source === "live",
   };
   const payload = { signals, meta, scanned: universe.length, overview: market.overview };
-  writeCache(cacheKey, payload, 90_000);
+  if (signals.length) writeCache(cacheKey, payload, 90_000);
   return payload;
 }
