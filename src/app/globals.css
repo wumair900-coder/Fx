@@ -176,7 +176,7 @@ select {
   min-width: 0;
 }
 
-.stat span {
+.stat > span {
   display: block;
   color: var(--muted);
   font-size: 11px;
@@ -189,6 +189,7 @@ select {
   margin-top: 4px;
   font-size: 15px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .workspace {
@@ -453,7 +454,7 @@ th {
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: var(--bg-hover); }
 
-.listing-cards {
+.listing-cards, .history-cards {
   display: none;
   gap: 8px;
 }
@@ -522,8 +523,9 @@ tr.clickable:hover td { background: var(--bg-hover); }
   .topbar { padding: 10px 12px; }
   .main { padding: 12px 12px 92px; }
   .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .table-wrap { display: none; }
-  .listing-cards { display: grid; }
+  .table-wrap.listings-table,
+  .table-wrap.history-table { display: none; }
+  .listing-cards, .history-cards { display: grid; }
   .calc-grid { grid-template-columns: 1fr 1fr; }
   .bottom-nav {
     display: grid;
@@ -533,7 +535,7 @@ tr.clickable:hover td { background: var(--bg-hover); }
     right: 0;
     bottom: 0;
     z-index: 40;
-    background: rgba(18, 22, 28, 0.96);
+    background: #12161c;
     border-top: 1px solid var(--line);
     padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
   }
@@ -547,5 +549,8 @@ tr.clickable:hover td { background: var(--bg-hover); }
   }
   .bottom-nav button.active { color: var(--gold); }
   .brand p { display: none; }
+  .brand h1 { font-size: 12px; letter-spacing: 0.03em; }
+  .top-meta { gap: 6px; }
+  .pill { padding: 3px 8px; font-size: 10px; }
   .levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

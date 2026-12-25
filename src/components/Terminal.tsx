@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CandlestickChart from "./CandlestickChart";
 import SignalCard from "./SignalCard";
 import {
@@ -87,6 +87,9 @@ export default function Terminal() {
     [tf],
   );
 
+  const listingsAbort = useRef<AbortController | null>(null);
+  const listingsSeq = useRef(0);
+
   const loadListings = useCallback(async () => {
     const params = new URLSearchParams({
       q: query,
@@ -100,8 +103,13 @@ export default function Terminal() {
     if (minChange) params.set("minChange", minChange);
     if (funding) params.set("funding", funding);
     if (bias) params.set("biasScan", "1");
-    const res = await fetch(`/api/listings?${params.toString()}`, { cache: "no-store" });
+    listingsAbort.current?.abort();
+    const controller = new AbortController();
+    listingsAbort.current = controller;
+    const seq = ++listingsSeq.current;
+    const res = await fetch(`/api/listings?${params.toString()}`, { cache: "no-store", signal: controller.signal });
     const json = await res.json();
+    if (seq !== listingsSeq.current) return;
     if (!res.ok) throw new Error(json.error || "Listings unavailable");
     setListings(json.listings || []);
     if (json.overview) setOverview(json.overview);
@@ -153,7 +161,6 @@ export default function Terminal() {
       try {
         await loadMarket();
         if (view === "signals") await loadSignals(false);
-        if (view === "listings") await loadListings();
         if (view === "history") await loadHistory();
         if (!cancelled) setError(null);
       } catch (err) {
@@ -165,7 +172,18 @@ export default function Terminal() {
     return () => {
       cancelled = true;
     };
-  }, [view, loadMarket, loadSignals, loadListings, loadHistory]);
+  }, [view, loadMarket, loadSignals, loadHistory]);
+
+  useEffect(() => {
+    if (view !== "listings") return;
+    const handle = window.setTimeout(() => {
+      loadListings().catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "Listings unavailable");
+      });
+    }, 220);
+    return () => window.clearTimeout(handle);
+  }, [view, loadListings]);
 
   useEffect(() => {
     const tick = setInterval(() => {
@@ -395,7 +413,7 @@ export default function Terminal() {
                 </div>
               ) : null}
 
-              <div className="table-wrap">
+              <div className="table-wrap listings-table">
                 <table>
                   <thead>
                     <tr>
@@ -449,6 +467,8 @@ export default function Terminal() {
                     <div className="num" style={{ color: "var(--muted)", marginTop: 6 }}>
                       {formatPrice(item.lastPrice, item.priceScale)} · Vol {formatCompact(item.amount24)} · Fund{" "}
                       {formatFunding(item.fundingRate)}
+                      {item.bias ? ` · ${item.bias}` : ""}
+                      {item.isNew ? " · NEW" : ""}
                     </div>
                   </button>
                 ))}
@@ -491,7 +511,7 @@ export default function Terminal() {
                   <strong className="num">{summary ? `${(summary.hitRate * 100).toFixed(1)}%` : "—"}</strong>
                 </div>
               </div>
-              <div className="table-wrap">
+              <div className="table-wrap history-table">
                 <table>
                   <thead>
                     <tr>
@@ -522,6 +542,20 @@ export default function Terminal() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+              <div className="history-cards">
+                {history.map((item) => (
+                  <div key={item.id} className="card" style={{ padding: 12 }}>
+                    <div className="card-head" style={{ padding: 0 }}>
+                      <strong>{item.symbol}</strong>
+                      <span className={`dir ${item.direction}`}>{item.direction}</span>
+                    </div>
+                    <div className="num" style={{ color: "var(--muted)", marginTop: 6, fontSize: 12 }}>
+                      {item.status} · {item.timeframe} · {item.confidence}% · Entry{" "}
+                      {formatPrice(item.entry, item.priceScale)} · Last {formatPrice(item.lastPrice, item.priceScale)}
+                    </div>
+                  </div>
+                ))}
               </div>
             </>
           )}

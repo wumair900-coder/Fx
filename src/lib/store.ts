@@ -30,6 +30,7 @@ type SignalRow = {
   source: string | null;
   origin: string;
   day_key: string;
+  price_scale: number | null;
   created_at: string | Date;
   updated_at: string | Date;
   closed_at: string | Date | null;
@@ -88,7 +89,7 @@ function rowToSignal(row: SignalRow): Signal & { status: SignalStatus; createdAt
     lastPrice: Number(row.last_price ?? row.entry),
     fundingRate: 0,
     change24h: 0,
-    priceScale: 4,
+    priceScale: Number(row.price_scale ?? 4),
     timestamp: new Date(row.created_at).toISOString(),
     source: (row.source as Signal["source"]) || "cached",
     status: row.status,
@@ -112,10 +113,10 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
       `insert into signals (
         id, symbol, display_name, direction, timeframe, entry, entry_low, entry_high,
         tp1, tp2, tp3, sl, tp1_pct, tp2_pct, tp3_pct, sl_pct, rr, confidence,
-        leverage_min, leverage_max, reasons, indicators, status, last_price, source, origin, day_key
+        leverage_min, leverage_max, reasons, indicators, status, last_price, source, origin, day_key, price_scale
       ) values (
         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb,$22::jsonb,
-        'Active',$23,$24,$25,$26
+        'Active',$23,$24,$25,$26,$27
       )`,
       [
         signal.id,
@@ -144,6 +145,7 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
         signal.source,
         origin,
         key,
+        signal.priceScale,
       ],
     );
   }
