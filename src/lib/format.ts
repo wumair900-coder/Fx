@@ -1,0 +1,95 @@
+export function formatPrice(value: number, scale = 4): string {
+  if (!Number.isFinite(value)) return "—";
+  const digits = Math.max(0, Math.min(8, scale));
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+export function formatPct(value: number, digits = 2): string {
+  if (!Number.isFinite(value)) return "—";
+  const pct = value * (Math.abs(value) <= 2 ? 100 : 1);
+  const sign = pct > 0 ? "+" : "";
+  return `${sign}${pct.toFixed(digits)}%`;
+}
+
+export function formatChangePct(rate: number, digits = 2): string {
+  if (!Number.isFinite(rate)) return "—";
+  const pct = rate * 100;
+  const sign = pct > 0 ? "+" : "";
+  return `${sign}${pct.toFixed(digits)}%`;
+}
+
+export function formatFunding(rate: number): string {
+  if (!Number.isFinite(rate)) return "—";
+  const pct = rate * 100;
+  const sign = pct > 0 ? "+" : "";
+  return `${sign}${pct.toFixed(4)}%`;
+}
+
+export function formatCompact(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${(value / 1_000).toFixed(2)}K`;
+  return value.toFixed(2);
+}
+
+export function formatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-GB", {
+    hour12: false,
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+export function signedClass(value: number): string {
+  if (value > 0) return "up";
+  if (value < 0) return "down";
+  return "flat";
+}
+
+export function copySignalText(signal: {
+  symbol: string;
+  direction: string;
+  timeframe: string;
+  entry: number;
+  entryLow: number;
+  entryHigh: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  sl: number;
+  tp1Pct: number;
+  tp2Pct: number;
+  tp3Pct: number;
+  slPct: number;
+  rr: number;
+  confidence: number;
+  leverageMin: number;
+  leverageMax: number;
+  timestamp: string;
+  priceScale: number;
+}): string {
+  const p = (n: number) => formatPrice(n, signal.priceScale);
+  return [
+    `MEXC FUTURES SIGNAL`,
+    `${signal.symbol}  |  ${signal.direction}  |  ${signal.timeframe}`,
+    `Entry: ${p(signal.entry)}  (zone ${p(signal.entryLow)} – ${p(signal.entryHigh)})`,
+    `TP1: ${p(signal.tp1)}  (${formatPct(signal.tp1Pct / 100)})`,
+    `TP2: ${p(signal.tp2)}  (${formatPct(signal.tp2Pct / 100)})`,
+    `TP3: ${p(signal.tp3)}  (${formatPct(signal.tp3Pct / 100)})`,
+    `SL:  ${p(signal.sl)}  (${formatPct(-Math.abs(signal.slPct) / 100)})`,
+    `R:R ${signal.rr.toFixed(2)}   Confidence ${signal.confidence}%   Leverage ${signal.leverageMin}–${signal.leverageMax}x`,
+    `Time: ${signal.timestamp}`,
+    `Informational technical analysis only. Not financial advice.`,
+  ].join("\n");
+}

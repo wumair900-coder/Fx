@@ -1,0 +1,625 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import CandlestickChart from "./CandlestickChart";
+import SignalCard from "./SignalCard";
+import {
+  formatChangePct,
+  formatCompact,
+  formatFunding,
+  formatPrice,
+  formatTime,
+  signedClass,
+} from "@/lib/format";
+import type { Listing, MarketOverview, Signal, SourceMeta, Timeframe } from "@/lib/types";
+import { TIMEFRAMES } from "@/lib/types";
+
+type View = "signals" | "listings" | "history" | "calculator";
+
+type HistorySignal = Signal & { status: string; createdAt: string };
+
+const REFRESH_SECONDS = 60;
+
+export default function Terminal() {
+  const [view, setView] = useState<View>("signals");
+  const [tf, setTf] = useState<Timeframe>("1h");
+  const [overview, setOverview] = useState<MarketOverview | null>(null);
+  const [meta, setMeta] = useState<SourceMeta | null>(null);
+  const [signals, setSignals] = useState<Signal[]>([]);
+  const [listings, setListings] = useState<Listing[]>([]);
+  const [history, setHistory] = useState<HistorySignal[]>([]);
+  const [summary, setSummary] = useState<{
+    total: number;
+    active: number;
+    closed: number;
+    tpHits: number;
+    slHits: number;
+    hitRate: number;
+  } | null>(null);
+  const [selected, setSelected] = useState<Signal | null>(null);
+  const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
+  const [chartTf, setChartTf] = useState<Timeframe>("1h");
+  const [loading, setLoading] = useState(true);
+  const [scanning, setScanning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [countdown, setCountdown] = useState(REFRESH_SECONDS);
+  const [session, setSession] = useState<{ verified: boolean; name: string; email: string } | null>(null);
+  const [query, setQuery] = useState("");
+  const [onlyNew, setOnlyNew] = useState(false);
+  const [bias, setBias] = useState("");
+  const [minVolume, setMinVolume] = useState("0");
+  const [minChange, setMinChange] = useState("");
+  const [funding, setFunding] = useState("");
+  const [sort, setSort] = useState("volume");
+  const [scope, setScope] = useState<"usdt" | "all">("usdt");
+  const [calc, setCalc] = useState({
+    balance: "1000",
+    risk: "1",
+    leverage: "5",
+    entry: "",
+    sl: "",
+    tp: "",
+  });
+
+  const loadMarket = useCallback(async () => {
+    const res = await fetch(`/api/market?scope=${scope}`, { cache: "no-store" });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || "Market data unavailable");
+    setOverview(json.overview);
+    setMeta(json.meta);
+  }, [scope]);
+
+  const loadSignals = useCallback(
+    async (refresh = false) => {
+      setScanning(true);
+      try {
+        const res = await fetch(`/api/signals/daily?tf=${tf}${refresh ? "&refresh=1" : ""}`, { cache: "no-store" });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Signal scan failed");
+        setSignals(json.signals || []);
+        if (json.overview) setOverview(json.overview);
+        if (json.meta) setMeta(json.meta);
+        setError(null);
+      } finally {
+        setScanning(false);
+      }
+    },
+    [tf],
+  );
+
+  const loadListings = useCallback(async () => {
+    const params = new URLSearchParams({
+      q: query,
+      scope,
+      sort,
+      tf,
+      minVolume,
+    });
+    if (onlyNew) params.set("new", "1");
+    if (bias) params.set("bias", bias);
+    if (minChange) params.set("minChange", minChange);
+    if (funding) params.set("funding", funding);
+    if (bias) params.set("biasScan", "1");
+    const res = await fetch(`/api/listings?${params.toString()}`, { cache: "no-store" });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || "Listings unavailable");
+    setListings(json.listings || []);
+    if (json.overview) setOverview(json.overview);
+    if (json.meta) setMeta(json.meta);
+  }, [query, scope, sort, tf, minVolume, onlyNew, bias, minChange, funding]);
+
+  const loadHistory = useCallback(async () => {
+    const res = await fetch("/api/signals/history", { cache: "no-store" });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || "History unavailable");
+    setHistory(json.signals || []);
+    setSummary(json.summary);
+  }, []);
+
+  const analyzePair = useCallback(
+    async (symbol: string, timeframe: Timeframe) => {
+      setScanning(true);
+      try {
+        const res = await fetch(`/api/signals/analyze?symbol=${encodeURIComponent(symbol)}&tf=${timeframe}`, {
+          cache: "no-store",
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Analysis failed");
+        setSelected(json.signal);
+        setSelectedListing(json.listing);
+        setChartTf(timeframe);
+        setMeta(json.meta);
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Analysis failed");
+      } finally {
+        setScanning(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    fetch("/api/session", { cache: "no-store" })
+      .then((r) => r.json())
+      .then(setSession)
+      .catch(() => setSession({ verified: false, name: "", email: "" }));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        await loadMarket();
+        if (view === "signals") await loadSignals(false);
+        if (view === "listings") await loadListings();
+        if (view === "history") await loadHistory();
+        if (!cancelled) setError(null);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [view, loadMarket, loadSignals, loadListings, loadHistory]);
+
+  useEffect(() => {
+    const tick = setInterval(() => {
+      setCountdown((value) => {
+        if (value <= 1) {
+          loadMarket().catch(() => undefined);
+          if (view === "signals") loadSignals(false).catch(() => undefined);
+          if (view === "listings") loadListings().catch(() => undefined);
+          if (view === "history") loadHistory().catch(() => undefined);
+          if (selected) analyzePair(selected.symbol, chartTf).catch(() => undefined);
+          return REFRESH_SECONDS;
+        }
+        return value - 1;
+      });
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [view, loadMarket, loadSignals, loadListings, loadHistory, selected, chartTf, analyzePair]);
+
+  const calcOut = useMemo(() => {
+    const balance = Number(calc.balance);
+    const riskPct = Number(calc.risk);
+    const leverage = Number(calc.leverage);
+    const entry = Number(calc.entry);
+    const sl = Number(calc.sl);
+    const tp = Number(calc.tp);
+    if (![balance, riskPct, leverage, entry, sl].every((n) => Number.isFinite(n) && n > 0) || entry === sl) {
+      return null;
+    }
+    const riskAmount = balance * (riskPct / 100);
+    const qty = riskAmount / Math.abs(entry - sl);
+    const notional = qty * entry;
+    const margin = notional / leverage;
+    const maxLoss = qty * Math.abs(entry - sl);
+    const profit = Number.isFinite(tp) && tp > 0 ? qty * Math.abs(tp - entry) : 0;
+    return { qty, notional, margin, maxLoss, profit, riskAmount };
+  }, [calc]);
+
+  const sourceClass = meta?.source === "live" ? "live" : meta?.source === "cached" ? "cached" : "fallback";
+  const sourceLabel =
+    meta?.source === "live" ? "Live from MEXC" : meta?.source === "cached" ? "Cached MEXC" : "Fallback cache";
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">MX</div>
+          <div>
+            <h1>MEXC Futures Signals</h1>
+            <p>Institutional scanner · live contract data · candle-close signals</p>
+          </div>
+        </div>
+        <div className="top-meta">
+          <span className={`pill ${sourceClass}`}>
+            <i className="dot" />
+            {sourceLabel}
+          </span>
+          <span className="pill num">Refresh {countdown}s</span>
+          <span className="pill">
+            {session?.verified ? session.name || session.email || "Signed in" : "Sign-in via Grok Bot"}
+          </span>
+        </div>
+      </header>
+
+      <section className="overview">
+        <div className="stat">
+          <span>Pairs detected</span>
+          <strong className="num">{overview?.pairsDetected ?? "—"}</strong>
+        </div>
+        <div className="stat">
+          <span>Bullish / Bearish</span>
+          <strong className="num">
+            <span className="up">{overview?.bullish ?? "—"}</span>
+            {" / "}
+            <span className="down">{overview?.bearish ?? "—"}</span>
+          </strong>
+        </div>
+        <div className="stat">
+          <span>Bullish ratio</span>
+          <strong className="num">{overview ? `${(overview.bullishRatio * 100).toFixed(1)}%` : "—"}</strong>
+        </div>
+        <div className="stat">
+          <span>Top gainer</span>
+          <strong className="num up">
+            {overview?.topGainer ? `${overview.topGainer.symbol} ${formatChangePct(overview.topGainer.change24h)}` : "—"}
+          </strong>
+        </div>
+        <div className="stat">
+          <span>Top loser</span>
+          <strong className="num down">
+            {overview?.topLoser ? `${overview.topLoser.symbol} ${formatChangePct(overview.topLoser.change24h)}` : "—"}
+          </strong>
+        </div>
+        <div className="stat">
+          <span>Last updated</span>
+          <strong className="num" style={{ fontSize: 12 }}>
+            {overview ? formatTime(overview.lastUpdated) : "—"}
+          </strong>
+        </div>
+      </section>
+
+      <div className="workspace">
+        <nav className="sidenav">
+          {(
+            [
+              ["signals", "Daily 10 Signals"],
+              ["listings", "Listings Explorer"],
+              ["history", "Signal History"],
+              ["calculator", "Risk Calculator"],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} className={`nav-btn ${view === id ? "active" : ""}`} onClick={() => setView(id)} type="button">
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        <main className="main">
+          {error ? <div className="error-banner">{error}. Prices are never invented; retry when MEXC responds.</div> : null}
+
+          {view === "signals" && (
+            <>
+              <div className="toolbar">
+                <div>
+                  <h2>Top 10 Daily Signals</h2>
+                  <p>Highest-conviction long and short setups from live MEXC candle closes.</p>
+                </div>
+                <div className="controls">
+                  <div className="tf">
+                    {TIMEFRAMES.map((item) => (
+                      <button key={item} className={tf === item ? "active" : ""} onClick={() => setTf(item)} type="button">
+                        {item}
+                      </button>
+                    ))}
+                  </div>
+                  <button className="btn primary" type="button" disabled={scanning} onClick={() => loadSignals(true)}>
+                    {scanning ? "Scanning…" : "Rescan"}
+                  </button>
+                </div>
+              </div>
+              {loading && !signals.length ? <div className="loading">Scanning liquid MEXC USDT-M perpetuals…</div> : null}
+              <div className="grid-signals">
+                {signals.map((signal) => (
+                  <SignalCard key={signal.id} signal={signal} defaultOpen />
+                ))}
+              </div>
+            </>
+          )}
+
+          {view === "listings" && (
+            <>
+              <div className="toolbar">
+                <div>
+                  <h2>MEXC Futures Listings</h2>
+                  <p>Search any active contract, filter the tape, and open a live signal breakdown.</p>
+                </div>
+              </div>
+              <div className="filters">
+                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search BTC, ETH, SOL…" />
+                <select value={scope} onChange={(e) => setScope(e.target.value as "usdt" | "all")}>
+                  <option value="usdt">USDT-M perpetuals</option>
+                  <option value="all">All active futures</option>
+                </select>
+                <select value={bias} onChange={(e) => setBias(e.target.value)}>
+                  <option value="">Long / Short bias</option>
+                  <option value="LONG">Long bias</option>
+                  <option value="SHORT">Short bias</option>
+                </select>
+                <select value={minVolume} onChange={(e) => setMinVolume(e.target.value)}>
+                  <option value="0">Any 24h volume</option>
+                  <option value="1000000">≥ 1M USDT</option>
+                  <option value="10000000">≥ 10M USDT</option>
+                  <option value="50000000">≥ 50M USDT</option>
+                </select>
+                <select value={minChange} onChange={(e) => setMinChange(e.target.value)}>
+                  <option value="">Any 24h change</option>
+                  <option value="3">Gainers ≥ +3%</option>
+                  <option value="0">Up on day</option>
+                  <option value="-3">Down at least 3% uses loser sort</option>
+                </select>
+                <select value={funding} onChange={(e) => setFunding(e.target.value)}>
+                  <option value="">Any funding</option>
+                  <option value="positive">Positive funding</option>
+                  <option value="negative">Negative funding</option>
+                </select>
+                <select value={sort} onChange={(e) => setSort(e.target.value)}>
+                  <option value="volume">Sort: volume</option>
+                  <option value="change">Sort: gainers</option>
+                  <option value="changeAsc">Sort: losers</option>
+                  <option value="funding">Sort: funding high</option>
+                  <option value="new">Sort: newest</option>
+                </select>
+                <select value={onlyNew ? "1" : "0"} onChange={(e) => setOnlyNew(e.target.value === "1")}>
+                  <option value="0">All listings</option>
+                  <option value="1">New listings</option>
+                </select>
+              </div>
+              <div className="controls" style={{ marginBottom: 12 }}>
+                <button className="btn" type="button" onClick={() => loadListings()}>
+                  Refresh listings
+                </button>
+                <span className="pill num">{listings.length} shown</span>
+              </div>
+
+              {selected ? (
+                <div className="detail-layout" style={{ marginBottom: 14 }}>
+                  <div className="card">
+                    <CandlestickChart
+                      symbol={selected.symbol}
+                      timeframe={chartTf}
+                      onTimeframe={(next) => {
+                        setChartTf(next);
+                        analyzePair(selected.symbol, next);
+                      }}
+                      signal={selected}
+                    />
+                  </div>
+                  <SignalCard signal={selected} defaultOpen={false} />
+                </div>
+              ) : selectedListing ? (
+                <div className="card" style={{ marginBottom: 14 }}>
+                  <CandlestickChart
+                    symbol={selectedListing.symbol}
+                    timeframe={chartTf}
+                    onTimeframe={setChartTf}
+                    signal={null}
+                  />
+                </div>
+              ) : null}
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Pair</th>
+                      <th>Last</th>
+                      <th>24h</th>
+                      <th>Volume</th>
+                      <th>Funding</th>
+                      <th>Bias</th>
+                      <th>Tags</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {listings.map((item) => (
+                      <tr
+                        key={item.symbol}
+                        className="clickable"
+                        onClick={() => {
+                          setSelectedListing(item);
+                          analyzePair(item.symbol, tf);
+                        }}
+                      >
+                        <td>{item.symbol}</td>
+                        <td className="num">{formatPrice(item.lastPrice, item.priceScale)}</td>
+                        <td className={`num ${signedClass(item.change24h)}`}>{formatChangePct(item.change24h)}</td>
+                        <td className="num">{formatCompact(item.amount24)}</td>
+                        <td className={`num ${signedClass(item.fundingRate)}`}>{formatFunding(item.fundingRate)}</td>
+                        <td>{item.bias ? <span className={`dir ${item.bias}`}>{item.bias}</span> : "—"}</td>
+                        <td>{item.isNew ? "NEW" : item.isHot ? "HOT" : ""}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="listing-cards">
+                {listings.map((item) => (
+                  <button
+                    key={item.symbol}
+                    className="card"
+                    type="button"
+                    onClick={() => {
+                      setSelectedListing(item);
+                      analyzePair(item.symbol, tf);
+                    }}
+                    style={{ textAlign: "left", color: "inherit", padding: 12 }}
+                  >
+                    <div className="card-head" style={{ padding: 0 }}>
+                      <strong>{item.symbol}</strong>
+                      <span className={`num ${signedClass(item.change24h)}`}>{formatChangePct(item.change24h)}</span>
+                    </div>
+                    <div className="num" style={{ color: "var(--muted)", marginTop: 6 }}>
+                      {formatPrice(item.lastPrice, item.priceScale)} · Vol {formatCompact(item.amount24)} · Fund{" "}
+                      {formatFunding(item.fundingRate)}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {view === "history" && (
+            <>
+              <div className="toolbar">
+                <div>
+                  <h2>Signal History</h2>
+                  <p>Open signals are marked to live MEXC prices and candle extremes.</p>
+                </div>
+                <button className="btn" type="button" onClick={() => loadHistory()}>
+                  Refresh status
+                </button>
+              </div>
+              <div className="history-summary">
+                <div className="stat">
+                  <span>Total</span>
+                  <strong className="num">{summary?.total ?? 0}</strong>
+                </div>
+                <div className="stat">
+                  <span>Active</span>
+                  <strong className="num">{summary?.active ?? 0}</strong>
+                </div>
+                <div className="stat">
+                  <span>Closed</span>
+                  <strong className="num">{summary?.closed ?? 0}</strong>
+                </div>
+                <div className="stat">
+                  <span>TP / SL hits</span>
+                  <strong className="num">
+                    {summary?.tpHits ?? 0} / {summary?.slHits ?? 0}
+                  </strong>
+                </div>
+                <div className="stat">
+                  <span>Hit rate</span>
+                  <strong className="num">{summary ? `${(summary.hitRate * 100).toFixed(1)}%` : "—"}</strong>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Pair</th>
+                      <th>Side</th>
+                      <th>TF</th>
+                      <th>Entry</th>
+                      <th>Last</th>
+                      <th>Status</th>
+                      <th>Conf</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history.map((item) => (
+                      <tr key={item.id}>
+                        <td className="num">{formatTime(item.createdAt || item.timestamp)}</td>
+                        <td>{item.symbol}</td>
+                        <td>
+                          <span className={`dir ${item.direction}`}>{item.direction}</span>
+                        </td>
+                        <td>{item.timeframe}</td>
+                        <td className="num">{formatPrice(item.entry, item.priceScale)}</td>
+                        <td className="num">{formatPrice(item.lastPrice, item.priceScale)}</td>
+                        <td>{item.status}</td>
+                        <td className="num">{item.confidence}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {view === "calculator" && (
+            <>
+              <div className="toolbar">
+                <div>
+                  <h2>Position & Risk Calculator</h2>
+                  <p>Size the trade from account risk, leverage, entry, stop, and target.</p>
+                </div>
+              </div>
+              <div className="card" style={{ padding: 16 }}>
+                <div className="calc-grid">
+                  {(
+                    [
+                      ["balance", "Account balance"],
+                      ["risk", "Risk %"],
+                      ["leverage", "Leverage"],
+                      ["entry", "Entry"],
+                      ["sl", "Stop loss"],
+                      ["tp", "Take profit"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label key={key}>
+                      <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 6 }}>{label}</div>
+                      <input
+                        className="num"
+                        value={calc[key]}
+                        onChange={(e) => setCalc((prev) => ({ ...prev, [key]: e.target.value }))}
+                      />
+                    </label>
+                  ))}
+                </div>
+                {selected ? (
+                  <div className="controls" style={{ marginTop: 12 }}>
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() =>
+                        setCalc((prev) => ({
+                          ...prev,
+                          entry: String(selected.entry),
+                          sl: String(selected.sl),
+                          tp: String(selected.tp2),
+                          leverage: String(selected.leverageMax),
+                        }))
+                      }
+                    >
+                      Load last signal
+                    </button>
+                  </div>
+                ) : null}
+                <div className="calc-out">
+                  <div className="stat">
+                    <span>Position size</span>
+                    <strong className="num">{calcOut ? calcOut.qty.toFixed(6) : "—"}</strong>
+                  </div>
+                  <div className="stat">
+                    <span>Required margin</span>
+                    <strong className="num">{calcOut ? calcOut.margin.toFixed(2) : "—"}</strong>
+                  </div>
+                  <div className="stat">
+                    <span>Potential profit</span>
+                    <strong className="num up">{calcOut ? calcOut.profit.toFixed(2) : "—"}</strong>
+                  </div>
+                  <div className="stat">
+                    <span>Max loss</span>
+                    <strong className="num down">{calcOut ? calcOut.maxLoss.toFixed(2) : "—"}</strong>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          <p className="disclaimer">
+            Signals are automated technical analysis of public MEXC Futures market data for informational purposes only
+            and are not financial advice. Futures trading involves substantial risk of loss. Always verify live prices on
+            MEXC before acting. Data status is labeled Live, Cached, or Fallback and is never silently replaced with
+            synthetic prices.
+          </p>
+        </main>
+      </div>
+
+      <nav className="bottom-nav">
+        {(
+          [
+            ["signals", "Signals"],
+            ["listings", "Listings"],
+            ["history", "History"],
+            ["calculator", "Risk"],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} className={view === id ? "active" : ""} onClick={() => setView(id)} type="button">
+            {label}
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}

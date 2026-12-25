@@ -1,0 +1,24 @@
+# MEXC Futures Signals
+
+Live MEXC Futures scanner and technical signal terminal.
+
+## Features
+
+- Detects active MEXC Futures contracts from the public REST API
+- Labels every payload as Live, Cached, or Fallback
+- Ranks a daily top 10 long/short signals with entry, TP1/TP2/TP3, SL, and R:R
+- Interactive candlestick charts with timeframe switching and price lines
+- Listings search, signal history, and a position-size calculator
+
+## Local development
+
+```bash
+npm install
+npm run dev
+```
+
+The app uses PGlite locally when `DATABASE_URL` is unset. Published hosts use Postgres.
+
+## Disclaimer
+
+Signals are automated technical analysis for informational purposes only and are not financial advice.
