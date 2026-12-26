@@ -1,7 +1,7 @@
 export type Timeframe = "5m" | "15m" | "1h" | "4h" | "1d";
 export type Direction = "LONG" | "SHORT";
 export type DataSource = "live" | "cached" | "fallback";
-export type SignalStatus = "ACTIVE" | "OPEN" | "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "TP_HIT" | "SL_HIT" | "CLOSED";
+export type SignalStatus = "ACTIVE" | "OPEN" | "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "TP_HIT" | "SL_HIT" | "CLOSED" | "TIME_CLOSE";
 export type SignalGrade = "A+" | "A" | "B+";
 
 export const TIMEFRAMES: Timeframe[] = ["5m", "15m", "1h", "4h", "1d"];
@@ -122,6 +122,7 @@ export type Signal = {
   candleTime?: number;
   lastCheckedAt?: string | null;
   result?: "WIN" | "LOSS" | null;
+  closeReason?: string | null;
   reasons: string[];
   tags?: string[];
   score?: number;
