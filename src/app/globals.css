@@ -279,6 +279,30 @@ button.pill.auto-refresh {
   margin: 8px 0 12px;
 }
 
+.scalp-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.scalp-badge {
+  display: inline-block;
+  margin-top: 4px;
+  color: #111;
+  background: var(--gold);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.scanner-settings select {
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
 .backtest-cards {
   display: none;
   gap: 8px;

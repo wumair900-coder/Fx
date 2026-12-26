@@ -62,6 +62,7 @@ export type SignalRow = {
   last_checked_at: string | Date | null;
   exit_price: number | null;
   fee_pct: number | null;
+  close_reason: string | null;
 };
 
 export type HistorySignal = Signal & {
@@ -116,7 +117,7 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
       : Number(row.exit_price);
   const priceForPnl = closePrice ?? current;
   const fee = resolveFeePct(feePct);
-  const closed = status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED";
+  const closed = status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE";
   const closedAt = iso(row.closed_at) || iso(row.sl_hit_at) || iso(row.tp3_hit_at) || (closed ? iso(row.updated_at) : null);
   const leveraged = netLeveragedPnlPct(row.direction, entry, priceForPnl, leverage, fee);
   const result =
@@ -124,8 +125,8 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
       ? "LOSS"
       : status === "TP1_HIT" || status === "TP2_HIT" || status === "TP3_HIT"
         ? "WIN"
-        : status === "CLOSED"
-          ? leveraged >= 0
+        : status === "CLOSED" || status === "TIME_CLOSE"
+          ? leveraged > 0
             ? "WIN"
             : "LOSS"
           : null;
@@ -195,6 +196,7 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
     slHitAt: iso(row.sl_hit_at),
     createdAt: new Date(row.created_at).toISOString(),
     origin: row.origin,
+    closeReason: row.close_reason ?? null,
   };
 }
 
@@ -588,8 +590,9 @@ export async function updateSignalFromHit(row: SignalRow, patch: {
   tp2HitAt: string | null;
   tp3HitAt: string | null;
   slHitAt: string | null;
+  closeReason?: string | null;
 }) {
-  const closed = patch.status === "SL_HIT" || patch.status === "TP3_HIT";
+  const closed = patch.status === "SL_HIT" || patch.status === "TP3_HIT" || patch.status === "TIME_CLOSE";
   await sql(
     `update signals
      set status = $2, last_price = $3, current_price = $3, hit_price = coalesce($4, hit_price),
@@ -599,7 +602,8 @@ export async function updateSignalFromHit(row: SignalRow, patch: {
          updated_at = now(),
          last_checked_at = now(),
          exit_price = coalesce($5, exit_price),
-         closed_at = case when $12 then coalesce(closed_at, $13::timestamptz, now()) else closed_at end
+         closed_at = case when $12 then coalesce(closed_at, $13::timestamptz, now()) else closed_at end,
+         close_reason = coalesce($14, close_reason)
      where id = $1
        and entry = entry and tp1 = tp1 and tp2 = tp2 and tp3 = tp3 and sl = sl`,
     [
@@ -616,6 +620,7 @@ export async function updateSignalFromHit(row: SignalRow, patch: {
       patch.slHitAt,
       closed,
       patch.closedAt,
+      patch.closeReason ?? null,
     ],
   );
   const snapshot = rowToSignal({
@@ -633,6 +638,7 @@ export async function updateSignalFromHit(row: SignalRow, patch: {
     tp3_hit_at: patch.tp3HitAt,
     sl_hit_at: patch.slHitAt,
     closed_at: closed ? patch.closedAt ?? row.closed_at ?? new Date().toISOString() : row.closed_at,
+    close_reason: patch.closeReason ?? row.close_reason,
   });
   await writeHistorySnapshot(snapshot);
   return snapshot;
@@ -648,6 +654,8 @@ export function summarize(signals: HistorySignal[]): HistorySummary {
   const slHits = signals.filter((s) => s.slHitAt || s.status === "SL_HIT").length;
   const tpHits = signals.filter((s) => (s.tp1HitAt || isTpStatus(s.status)) && s.status !== "SL_HIT").length;
   const decided = tpHits + slHits;
+  const closedResults = signals.filter((s) => !isOpenStatus(s.status) && (s.result === "WIN" || s.result === "LOSS"));
+  const wins = closedResults.filter((s) => s.result === "WIN").length;
   const cumulativePnl = signals.reduce((sum, s) => sum + (Number(s.pnlPercent) || 0), 0);
   const cumulativeLeveragedPnl = signals.reduce((sum, s) => sum + (Number(s.leveragedPnlPct) || 0), 0);
   return {
@@ -660,7 +668,7 @@ export function summarize(signals: HistorySignal[]): HistorySummary {
     tp3Hits,
     slHits,
     hitRate: decided ? tpHits / decided : 0,
-    winRate: decided ? tpHits / decided : 0,
+    winRate: closedResults.length ? wins / closedResults.length : 0,
     cumulativePnl: Number(cumulativePnl.toFixed(4)),
     cumulativeLeveragedPnl: Number(cumulativeLeveragedPnl.toFixed(4)),
   };

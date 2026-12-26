@@ -72,7 +72,7 @@ export function tradeCloseLabel(signal: {
   const at = signal.closedAt || signal.slHitAt || signal.tp3HitAt;
   if (at) return `Closed: ${formatTime(at)}`;
   const status = String(signal.status || "ACTIVE");
-  if (["SL_HIT", "TP3_HIT", "TP_HIT", "CLOSED", "SL Hit", "TP Hit", "TP3 Hit", "Closed"].includes(status)) return "Closed";
+  if (["SL_HIT", "TP3_HIT", "TP_HIT", "CLOSED", "TIME_CLOSE", "SL Hit", "TP Hit", "TP3 Hit", "Closed", "15m Time Close"].includes(status)) return "Closed";
   return "Live / Open";
 }
 

@@ -83,6 +83,7 @@ alter table signals add column if not exists score integer;
 alter table signals add column if not exists tags jsonb;
 alter table signals add column if not exists risk_reward text;
 alter table signals add column if not exists factor_breakdown jsonb;
+alter table signals add column if not exists close_reason text;
 create table if not exists users (
   id text primary key,
   email text not null unique,
