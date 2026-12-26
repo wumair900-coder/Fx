@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { tradingConfig } from "@/config/trading";
+import { tradingConfig } from "../config/trading";
 import { sql } from "./db";
 
 export const BACKUP_TABLES = ["signals", "trades", "whale_events", "price_snapshots"] as const;

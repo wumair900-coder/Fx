@@ -135,12 +135,19 @@ export type Signal = {
   confluence?: number;
   currentPrice?: number;
   hitPrice?: number | null;
+  exitPrice?: number | null;
   pnlPercent?: number;
+  liquidationPrice?: number | null;
+  slBeyondLiquidation?: boolean;
+  feePct?: number;
   tp1HitAt?: string | null;
   tp2HitAt?: string | null;
   tp3HitAt?: string | null;
   slHitAt?: string | null;
   createdAt?: string;
+  closedAt?: string | null;
+  lastCheckedAt?: string | null;
+  outcome?: "WIN" | "LOSS" | null;
   origin?: string;
   candles?: Candle[];
   chartSource?: DataSource;
@@ -175,6 +182,10 @@ export type HistorySummary = {
   hitRate: number;
   winRate: number;
   cumulativePnl: number;
+  totalSignals: number;
+  activeSignals: number;
+  cumulativePnlPct: number;
+  feePct: number;
 };
 
 export type SourceMeta = {

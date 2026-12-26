@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
-import { tradingConfig } from "@/config/trading";
+import { tradingConfig } from "../config/trading";
 
 export type Queryable = {
   query: <T>(text: string, params?: unknown[]) => Promise<{ rows: T[] }>;

@@ -13,7 +13,9 @@ import {
   formatTime,
   signedClass,
 } from "@/lib/format";
+import { tradingConfig } from "@/config/trading";
 import { statusLabel } from "@/lib/hits";
+import { tradeOutcome } from "@/lib/risk";
 import { downloadText, historyToCsv } from "@/lib/vault";
 import type { HistorySummary, Listing, MarketOverview, Signal, SourceMeta, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
@@ -76,6 +78,7 @@ export default function Terminal({
   const [summary, setSummary] = useState<HistorySummary | null>(null);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [historyQuery, setHistoryQuery] = useState("");
+  const [feePct, setFeePct] = useState(String(tradingConfig.defaultFeePct));
   const [checkingHits, setCheckingHits] = useState(false);
   const [selected, setSelected] = useState<Signal | null>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
@@ -207,7 +210,7 @@ export default function Terminal({
   }, [query, scope, sort, tf, minVolume, onlyNew, bias, minChange, funding]);
 
   const loadHistory = useCallback(async () => {
-    const res = await fetch("/api/signals/history", { cache: "no-store" });
+    const res = await fetch(`/api/signals/history?feePct=${encodeURIComponent(feePct)}`, { cache: "no-store" });
     const json = await readJson<{
       error?: string;
       signals?: HistorySignal[];
@@ -216,12 +219,12 @@ export default function Terminal({
     if (!res.ok) throw new Error(json.error || "History unavailable");
     setHistory((json.signals || []) as HistorySignal[]);
     setSummary(json.summary ?? null);
-  }, []);
+  }, [feePct]);
 
   const checkLiveHits = useCallback(async (silent = false) => {
     if (!silent) setCheckingHits(true);
     try {
-      const res = await fetch("/api/signals/check-hits", { cache: "no-store" });
+      const res = await fetch(`/api/signals/check-hits?feePct=${encodeURIComponent(feePct)}`, { cache: "no-store" });
       const json = await readJson<{ error?: string; signals?: HistorySignal[]; summary?: HistorySummary }>(res);
       if (!res.ok) throw new Error(json.error || "Hit check failed");
       const savedSignals = (json.signals || []) as HistorySignal[];
@@ -252,7 +255,14 @@ export default function Terminal({
                 currentPrice: saved.currentPrice,
                 lastPrice: saved.currentPrice ?? saved.lastPrice,
                 hitPrice: saved.hitPrice,
+                exitPrice: saved.exitPrice,
                 pnlPercent: saved.pnlPercent,
+                liquidationPrice: saved.liquidationPrice,
+                slBeyondLiquidation: saved.slBeyondLiquidation,
+                feePct: saved.feePct,
+                closedAt: saved.closedAt,
+                createdAt: saved.createdAt,
+                outcome: saved.outcome,
                 tp1HitAt: saved.tp1HitAt,
                 tp2HitAt: saved.tp2HitAt,
                 tp3HitAt: saved.tp3HitAt,
@@ -264,7 +274,7 @@ export default function Terminal({
     } finally {
       if (!silent) setCheckingHits(false);
     }
-  }, []);
+  }, [feePct]);
 
   const analyzePair = useCallback(
     async (symbol: string, timeframe: Timeframe) => {
@@ -485,35 +495,46 @@ export default function Terminal({
       <section className="analytics-bar">
         <div className="stat">
           <span>Saved signals</span>
-          <strong className="num">{summary?.total ?? 0}</strong>
+          <strong className="num">{summary ? (summary.totalSignals ?? summary.total) : "—"}</strong>
         </div>
         <div className="stat">
           <span>Active trades</span>
-          <strong className="num">{summary?.active ?? 0}</strong>
+          <strong className="num">{summary ? (summary.activeSignals ?? summary.active) : "—"}</strong>
         </div>
         <div className="stat">
           <span>TP hits</span>
           <strong className="num up">
-            {summary?.tpHits ?? 0}
+            {summary ? summary.tpHits : "—"}
             <small>
               {" "}
-              {summary?.tp1Hits ?? 0}/{summary?.tp2Hits ?? 0}/{summary?.tp3Hits ?? 0}
+              {summary ? `${summary.tp1Hits}/${summary.tp2Hits}/${summary.tp3Hits}` : ""}
             </small>
           </strong>
         </div>
         <div className="stat">
           <span>SL hits</span>
-          <strong className="num down">{summary?.slHits ?? 0}</strong>
+          <strong className="num down">{summary ? summary.slHits : "—"}</strong>
         </div>
         <div className="stat">
           <span>Live win rate</span>
-          <strong className="num">{summary ? `${(summary.winRate * 100).toFixed(1)}%` : "—"}</strong>
+          <strong className="num">{summary ? `${summary.winRate.toFixed(1)}%` : "—"}</strong>
         </div>
         <div className="stat">
           <span>Cumulative PnL</span>
-          <strong className={`num ${(summary?.cumulativePnl ?? 0) >= 0 ? "up" : "down"}`}>
-            {summary ? `${summary.cumulativePnl >= 0 ? "+" : ""}${summary.cumulativePnl.toFixed(2)}%` : "—"}
+          <strong className={`num ${(summary?.cumulativePnlPct ?? summary?.cumulativePnl ?? 0) >= 0 ? "up" : "down"}`}>
+            {summary ? `${(summary.cumulativePnlPct ?? summary.cumulativePnl) >= 0 ? "+" : ""}${(summary.cumulativePnlPct ?? summary.cumulativePnl).toFixed(2)}%` : "—"}
           </strong>
+        </div>
+        <div className="stat">
+          <span>Fee %</span>
+          <input
+            className="num"
+            value={feePct}
+            onChange={(e) => setFeePct(e.target.value)}
+            inputMode="decimal"
+            style={{ width: "100%", maxWidth: 88, marginTop: 4 }}
+            aria-label="Fee percent"
+          />
         </div>
       </section>
 
@@ -833,13 +854,16 @@ export default function Terminal({
                       <th>Pair</th>
                       <th>Side</th>
                       <th>Status</th>
+                      <th>Result</th>
                       <th>Entry</th>
                       <th>SL</th>
                       <th>TP1</th>
                       <th>TP2</th>
                       <th>TP3</th>
-                      <th>Hit price</th>
-                      <th>PnL%</th>
+                      <th>Exit</th>
+                      <th>Opened</th>
+                      <th>Closed</th>
+                      <th>Net 20x PnL%</th>
                       <th>Grade</th>
                     </tr>
                   </thead>
@@ -856,12 +880,23 @@ export default function Terminal({
                             {statusLabel(item.status)}
                           </span>
                         </td>
+                        <td>
+                          {tradeOutcome(item.status) ? (
+                            <span className={`status-badge ${tradeOutcome(item.status) === "WIN" ? "status-tp3_hit" : "status-sl_hit"}`}>
+                              {tradeOutcome(item.status)}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td className="num">{formatPrice(item.entry, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.sl, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.tp1, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.tp2, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.tp3, item.priceScale)}</td>
-                        <td className="num">{item.hitPrice ? formatPrice(item.hitPrice, item.priceScale) : "—"}</td>
+                        <td className="num">{item.exitPrice || item.hitPrice ? formatPrice(item.exitPrice ?? item.hitPrice ?? 0, item.priceScale) : "—"}</td>
+                        <td className="num">{formatTime(item.createdAt || item.timestamp)}</td>
+                        <td className="num">{item.closedAt ? formatTime(item.closedAt) : "—"}</td>
                         <td className={`num ${(item.pnlPercent ?? 0) >= 0 ? "up" : "down"}`}>
                           {(item.pnlPercent ?? 0).toFixed(2)}%
                         </td>
@@ -873,17 +908,7 @@ export default function Terminal({
               </div>
               <div className="history-cards">
                 {filteredHistory.map((item) => (
-                  <div key={item.id} className="card" style={{ padding: 12 }}>
-                    <div className="card-head" style={{ padding: 0 }}>
-                      <strong>{item.symbol}</strong>
-                      <span className={`dir ${item.direction}`}>{item.direction}</span>
-                    </div>
-                    <div className="num" style={{ color: "var(--muted)", marginTop: 6, fontSize: 12 }}>
-                      {statusLabel(item.status)} · {item.timeframe} · Entry {formatPrice(item.entry, item.priceScale)} · SL{" "}
-                      {formatPrice(item.sl, item.priceScale)} · TP1 {formatPrice(item.tp1, item.priceScale)} · PnL{" "}
-                      {(item.pnlPercent ?? 0).toFixed(2)}%
-                    </div>
-                  </div>
+                  <SignalCard key={item.id} signal={item} defaultOpen={false} />
                 ))}
               </div>
             </>

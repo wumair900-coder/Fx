@@ -15,15 +15,15 @@ const longTp = evaluateHits({
   tp2: 108,
   tp3: 112,
   createdAt,
-  candles: [
-    { time: created + 60, high: 104.2, low: 99.5, close: 103.8 },
-    { time: created + 120, high: 108.4, low: 103.1, close: 108.1 },
-  ],
-  lastPrice: 108.1,
+  candles: [{ time: created, high: 104.2, low: 99.5, close: 103.8 }],
+  lastPrice: 103.8,
+  leverage: 20,
+  feePct: 0.1,
 });
-assert(longTp.status === "TP2_HIT", `expected LONG TP2_HIT, got ${longTp.status}`);
-assert(longTp.tp1HitAt && longTp.tp2HitAt && !longTp.tp3HitAt, "LONG TP1/TP2 timestamps missing");
-assert(longTp.hitPrice === 108, "LONG TP2 hit price should be the TP2 level");
+assert(longTp.status === "TP1_HIT", `expected LONG TP1_HIT, got ${longTp.status}`);
+assert(longTp.closed, "LONG TP1 should close tracking");
+assert(longTp.hitPrice === 104, "LONG TP1 hit price should be the TP1 level");
+assert(Math.abs(longTp.pnlPercent - 79.9) < 1e-6, `expected 20x TP1 PnL 79.9, got ${longTp.pnlPercent}`);
 
 const longSl = evaluateHits({
   direction: "LONG",
@@ -33,7 +33,7 @@ const longSl = evaluateHits({
   tp2: 108,
   tp3: 112,
   createdAt,
-  candles: [{ time: created + 60, high: 101, low: 94.8, close: 95.2 }],
+  candles: [{ time: created, high: 101, low: 94.8, close: 95.2 }],
   lastPrice: 95.2,
 });
 assert(longSl.status === "SL_HIT", `expected LONG SL_HIT, got ${longSl.status}`);
@@ -48,11 +48,11 @@ const shortTp = evaluateHits({
   tp2: 92,
   tp3: 88,
   createdAt,
-  candles: [{ time: created + 60, high: 100.4, low: 87.5, close: 88.2 }],
+  candles: [{ time: created, high: 100.4, low: 87.5, close: 88.2 }],
   lastPrice: 88.2,
 });
 assert(shortTp.status === "TP3_HIT", `expected SHORT TP3_HIT, got ${shortTp.status}`);
-assert(shortTp.tp1HitAt && shortTp.tp2HitAt && shortTp.tp3HitAt, "SHORT TP timestamps missing");
+assert(shortTp.closed, "SHORT TP3 should close tracking");
 assert(shortTp.pnlPercent > 0, "SHORT TP3 PnL should be positive");
 
 const shortSl = evaluateHits({
