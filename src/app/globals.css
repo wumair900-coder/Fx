@@ -438,6 +438,14 @@ select {
   background: #0d1116;
 }
 
+.chart-passive .chart-wrap {
+  touch-action: pan-y;
+}
+
+.chart-interactive .chart-wrap {
+  touch-action: none;
+}
+
 .chart-status {
   display: inline-flex;
   align-items: center;

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import CandlestickChart from "./CandlestickChart";
+import ErrorBoundary from "./ErrorBoundary";
 import { copySignalText, formatChangePct, formatPct, formatPrice, formatTime } from "@/lib/format";
 import { statusLabel } from "@/lib/hits";
 import type { Signal, Timeframe } from "@/lib/types";
@@ -134,14 +135,16 @@ export default function SignalCard({
         </ul>
       </div>
       {open ? (
-        <CandlestickChart
-          symbol={signal.symbol}
-          timeframe={tf}
-          onTimeframe={setTf}
-          signal={signal}
-          initialCandles={tf === signal.timeframe ? signal.candles : undefined}
-          onFullChart={onFullChart}
-        />
+        <ErrorBoundary label={`chart ${signal.symbol}`} fallback={<div className="chart-fallback">Chart unavailable for {signal.symbol}. The signal levels above are still valid.</div>}>
+          <CandlestickChart
+            symbol={signal.symbol}
+            timeframe={tf}
+            onTimeframe={setTf}
+            signal={signal}
+            initialCandles={tf === signal.timeframe ? signal.candles : undefined}
+            onFullChart={onFullChart}
+          />
+        </ErrorBoundary>
       ) : null}
       <div className="card-actions">
         <span className="num" style={{ color: "var(--muted)", fontSize: 11 }}>

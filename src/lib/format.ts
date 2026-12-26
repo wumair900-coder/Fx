@@ -1,6 +1,17 @@
+export function priceDigits(value: number, scale?: number): number {
+  if (Number.isFinite(scale) && (scale as number) > 0) return Math.max(0, Math.min(12, Math.round(scale as number)));
+  const abs = Math.abs(value);
+  if (!Number.isFinite(abs) || abs === 0) return 4;
+  if (abs >= 1000) return 2;
+  if (abs >= 1) return 4;
+  if (abs >= 0.01) return 6;
+  if (abs >= 0.0001) return 8;
+  return 10;
+}
+
 export function formatPrice(value: number, scale = 4): string {
   if (!Number.isFinite(value)) return "—";
-  const digits = Math.max(0, Math.min(8, scale));
+  const digits = priceDigits(value, scale);
   return value.toLocaleString("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,

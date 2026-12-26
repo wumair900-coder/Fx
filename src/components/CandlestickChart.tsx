@@ -13,6 +13,7 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { priceDigits } from "@/lib/format";
 import type { Candle, Signal, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
@@ -22,28 +23,39 @@ type Props = {
   symbol: string;
   timeframe: Timeframe;
   onTimeframe: (tf: Timeframe) => void;
-  signal?: Pick<Signal, "entry" | "tp1" | "tp2" | "tp3" | "sl" | "direction" | "currentPrice" | "lastPrice"> | null;
+  signal?: Pick<Signal, "entry" | "tp1" | "tp2" | "tp3" | "sl" | "direction" | "currentPrice" | "lastPrice" | "priceScale"> | null;
   initialCandles?: Candle[];
   height?: number;
+  interactive?: boolean;
   onFullChart?: () => void;
 };
 
-function toCandlePoint(candle: Candle) {
-  return {
-    time: candle.time as UTCTimestamp,
-    open: candle.open,
-    high: candle.high,
-    low: candle.low,
-    close: candle.close,
-  };
+export function sanitizeCandles(input: Candle[] | undefined): Candle[] {
+  const byTime = new Map<number, Candle>();
+  for (const candle of input || []) {
+    const time = Math.floor(Number(candle.time));
+    const open = Number(candle.open);
+    const high = Number(candle.high);
+    const low = Number(candle.low);
+    const close = Number(candle.close);
+    const volume = Number(candle.volume);
+    if (![time, open, high, low, close].every(Number.isFinite) || time <= 0) continue;
+    if (high < low || open <= 0 || close <= 0) continue;
+    byTime.set(time, {
+      time,
+      open,
+      high: Math.max(high, open, close),
+      low: Math.min(low, open, close),
+      close,
+      volume: Number.isFinite(volume) ? volume : 0,
+    });
+  }
+  return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
-function toVolumePoint(candle: Candle) {
-  return {
-    time: candle.time as UTCTimestamp,
-    value: candle.volume,
-    color: candle.close >= candle.open ? "rgba(14,203,129,0.35)" : "rgba(246,70,93,0.35)",
-  };
+function chartPrecision(signal: Props["signal"], candles: Candle[]) {
+  const sample = signal?.lastPrice || signal?.entry || candles.at(-1)?.close || 1;
+  return priceDigits(sample, signal?.priceScale);
 }
 
 export default function CandlestickChart({
@@ -53,6 +65,7 @@ export default function CandlestickChart({
   signal,
   initialCandles = EMPTY_CANDLES,
   height = 220,
+  interactive = false,
   onFullChart,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -60,10 +73,11 @@ export default function CandlestickChart({
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const linesRef = useRef<IPriceLine[]>([]);
-  const candlesRef = useRef<Candle[]>(initialCandles);
-  const [status, setStatus] = useState(initialCandles.length ? `${initialCandles.length} candles` : "Loading chart…");
-  const [source, setSource] = useState(initialCandles.length ? "Live MEXC" : "—");
-  const [livePrice, setLivePrice] = useState(signal?.currentPrice ?? signal?.lastPrice ?? initialCandles.at(-1)?.close ?? 0);
+  const seededCandles = sanitizeCandles(initialCandles);
+  const candlesRef = useRef<Candle[]>(seededCandles);
+  const [status, setStatus] = useState(seededCandles.length ? `${seededCandles.length} candles` : "Loading chart…");
+  const [source, setSource] = useState(seededCandles.length ? "Live MEXC" : "—");
+  const [livePrice, setLivePrice] = useState(signal?.currentPrice ?? signal?.lastPrice ?? seededCandles.at(-1)?.close ?? 0);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -72,11 +86,13 @@ export default function CandlestickChart({
     let chart: IChartApi | null = null;
     const resize = () => {
       if (!chart || !host) return;
-      const width = Math.max(host.clientWidth, 1);
-      const nextHeight = Math.max(host.clientHeight, height);
-      chart.applyOptions({ width, height: nextHeight });
+      chart.applyOptions({
+        width: Math.max(host.clientWidth, 1),
+        height: Math.max(host.clientHeight, height),
+      });
     };
     try {
+      const precision = chartPrecision(signal, candlesRef.current);
       chart = createChart(host, {
         width: Math.max(host.clientWidth, 280),
         height,
@@ -89,9 +105,15 @@ export default function CandlestickChart({
           vertLines: { color: "#1b222b" },
           horzLines: { color: "#1b222b" },
         },
-        crosshair: { mode: CrosshairMode.Normal },
+        crosshair: { mode: interactive ? CrosshairMode.Normal : CrosshairMode.Magnet },
         rightPriceScale: { borderColor: "#2a313c" },
         timeScale: { borderColor: "#2a313c", timeVisible: true, secondsVisible: false },
+        handleScroll: interactive
+          ? true
+          : { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
+        handleScale: interactive
+          ? true
+          : { axisPressedMouseMove: false, mouseWheel: false, pinch: false },
       });
       const candles = chart.addSeries(CandlestickSeries, {
         upColor: "#0ecb81",
@@ -99,6 +121,11 @@ export default function CandlestickChart({
         borderVisible: false,
         wickUpColor: "#0ecb81",
         wickDownColor: "#f6465d",
+        priceFormat: {
+          type: "price",
+          precision,
+          minMove: Number((10 ** -precision).toFixed(precision)),
+        },
       });
       const volume = chart.addSeries(HistogramSeries, {
         priceFormat: { type: "volume" },
@@ -127,16 +154,31 @@ export default function CandlestickChart({
       candleRef.current = null;
       volumeRef.current = null;
     }
-  }, [height]);
+  }, [height, interactive, signal, symbol]);
 
   useEffect(() => {
     let cancelled = false;
 
-    function paint(candles: Candle[], nextSource: string) {
+    function paint(raw: Candle[], nextSource: string) {
+      const candles = sanitizeCandles(raw);
       if (!candleRef.current || !volumeRef.current || !candles.length) return false;
       candlesRef.current = candles;
-      candleRef.current.setData(candles.map(toCandlePoint));
-      volumeRef.current.setData(candles.map(toVolumePoint));
+      candleRef.current.setData(
+        candles.map((candle) => ({
+          time: candle.time as UTCTimestamp,
+          open: candle.open,
+          high: candle.high,
+          low: candle.low,
+          close: candle.close,
+        })),
+      );
+      volumeRef.current.setData(
+        candles.map((candle) => ({
+          time: candle.time as UTCTimestamp,
+          value: candle.volume,
+          color: candle.close >= candle.open ? "rgba(14,203,129,0.35)" : "rgba(246,70,93,0.35)",
+        })),
+      );
       chartRef.current?.timeScale().fitContent();
       const last = candles[candles.length - 1];
       setLivePrice(signal?.currentPrice ?? signal?.lastPrice ?? last.close);
@@ -168,7 +210,7 @@ export default function CandlestickChart({
           return;
         }
         if (cancelled) return;
-        const candles = json.candles || [];
+        const candles = sanitizeCandles(json.candles);
         if (!res.ok || !candles.length) {
           if (!candlesRef.current.length) setStatus(json.error || "Chart data unavailable");
           return;
@@ -186,7 +228,7 @@ export default function CandlestickChart({
     }
 
     load();
-    const timer = setInterval(load, 12_000);
+    const timer = setInterval(load, 10_000);
     return () => {
       cancelled = true;
       clearTimeout(seed);
@@ -206,7 +248,7 @@ export default function CandlestickChart({
       signal ? { price: signal.tp3, color: "#7dffc3", title: "TP3" } : null,
       signal ? { price: signal.sl, color: "#f6465d", title: "SL" } : null,
       livePrice > 0 ? { price: livePrice, color: "#3d8bfd", title: "Live" } : null,
-    ].filter((item): item is { price: number; color: string; title: string } => Boolean(item));
+    ].filter((item): item is { price: number; color: string; title: string } => Boolean(item && Number.isFinite(item.price)));
     linesRef.current = specs.map((spec) =>
       series.createPriceLine({
         price: spec.price,
@@ -220,7 +262,7 @@ export default function CandlestickChart({
   }, [signal, symbol, timeframe, livePrice, status]);
 
   return (
-    <div>
+    <div className={interactive ? "chart-interactive" : "chart-passive"}>
       <div className="chart-toolbar">
         <div className="tf">
           {TIMEFRAMES.map((tf) => (

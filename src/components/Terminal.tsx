@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CandlestickChart from "./CandlestickChart";
+import ErrorBoundary from "./ErrorBoundary";
 import InstallAppButton from "./InstallAppButton";
 import SignalCard from "./SignalCard";
 import {
@@ -461,6 +462,7 @@ export default function Terminal({
         </nav>
 
         <main className="main">
+          <ErrorBoundary label="terminal">
           {error ? <div className="error-banner">{error}. Prices are never invented; retry when MEXC responds.</div> : null}
 
           {view === "signals" && (
@@ -529,16 +531,19 @@ export default function Terminal({
               </div>
               {signals[0] ? (
                 <div className="card" style={{ padding: 12 }}>
-                  <CandlestickChart
-                    symbol={(selected ?? signals[0]).symbol}
-                    timeframe={chartTf}
-                    onTimeframe={setChartTf}
-                    signal={selected ?? signals[0]}
-                    initialCandles={
-                      chartTf === (selected ?? signals[0]).timeframe ? (selected ?? signals[0]).candles : undefined
-                    }
-                    height={320}
-                  />
+                  <ErrorBoundary label="full chart">
+                    <CandlestickChart
+                      symbol={(selected ?? signals[0]).symbol}
+                      timeframe={chartTf}
+                      onTimeframe={setChartTf}
+                      signal={selected ?? signals[0]}
+                      initialCandles={
+                        chartTf === (selected ?? signals[0]).timeframe ? (selected ?? signals[0]).candles : undefined
+                      }
+                      height={320}
+                      interactive
+                    />
+                  </ErrorBoundary>
                 </div>
               ) : (
                 <div className="empty">Charts appear after the daily signals load.</div>
@@ -612,6 +617,7 @@ export default function Terminal({
                         analyzePair(selected.symbol, next);
                       }}
                       signal={selected}
+                      interactive
                     />
                   </div>
                   <SignalCard signal={selected} defaultOpen={false} />
@@ -623,6 +629,7 @@ export default function Terminal({
                     timeframe={chartTf}
                     onTimeframe={setChartTf}
                     signal={null}
+                    interactive
                   />
                 </div>
               ) : null}
@@ -887,6 +894,7 @@ export default function Terminal({
             MEXC before acting. Data status is labeled Live, Cached, or Fallback and is never silently replaced with
             synthetic prices.
           </p>
+          </ErrorBoundary>
         </main>
       </div>
 
