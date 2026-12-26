@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "MEXC Futures Signals",
-    short_name: "MEXC Signals",
-    description: "Live MEXC Futures scanner with high-confluence long and short signals, charts, and TP/SL tracking.",
+    name: "UMAIR_FX",
+    short_name: "UMAIR_FX",
+    description: "UMAIR_FX — Live MEXC Futures Signals & Analytics",
     start_url: "/",
     display: "standalone",
     background_color: "#0b0e11",

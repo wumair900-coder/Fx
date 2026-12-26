@@ -1,4 +1,4 @@
-# MEXC Futures Signals
+# UMAIR_FX
 
 Live MEXC Futures scanner and technical signal terminal.
 

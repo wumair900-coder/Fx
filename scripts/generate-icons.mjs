@@ -7,7 +7,7 @@ const svg = `
   <rect x="56" y="56" width="400" height="400" rx="72" fill="#12161c" stroke="#f0b90b" stroke-width="16"/>
   <path d="M128 332 L196 248 L252 292 L332 176 L384 220" fill="none" stroke="#0ecb81" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
   <circle cx="384" cy="220" r="18" fill="#f0b90b"/>
-  <text x="256" y="400" text-anchor="middle" font-family="Arial, sans-serif" font-size="72" font-weight="700" fill="#eaecef">MX</text>
+  <text x="256" y="400" text-anchor="middle" font-family="Arial, sans-serif" font-size="68" font-weight="700" fill="#eaecef">UFX</text>
 </svg>
 `;
 

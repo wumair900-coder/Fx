@@ -352,10 +352,10 @@ export default function Terminal({
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-mark">MX</div>
+          <div className="brand-mark">UFX</div>
           <div>
-            <h1>MEXC Futures Signals</h1>
-            <p>Institutional scanner · live contract data · candle-close signals</p>
+            <h1>UMAIR_FX</h1>
+            <p>MEXC Futures · live contract data · candle-close signals</p>
           </div>
         </div>
         <div className="top-meta">
@@ -691,7 +691,7 @@ export default function Terminal({
                   <button
                     className="btn"
                     type="button"
-                    onClick={() => downloadText("mexc-signal-history.csv", historyToCsv(filteredHistory), "text/csv")}
+                    onClick={() => downloadText("UMAIR_FX-history.csv", historyToCsv(filteredHistory), "text/csv")}
                   >
                     Export CSV
                   </button>
@@ -699,7 +699,7 @@ export default function Terminal({
                     className="btn"
                     type="button"
                     onClick={() =>
-                      downloadText("mexc-signal-history.json", JSON.stringify(filteredHistory, null, 2), "application/json")
+                      downloadText("UMAIR_FX-history.json", JSON.stringify(filteredHistory, null, 2), "application/json")
                     }
                   >
                     Export JSON
@@ -868,7 +868,7 @@ export default function Terminal({
           )}
 
           <p className="disclaimer">
-            Signals are automated technical analysis of public MEXC Futures market data for informational purposes only
+            UMAIR_FX signals are automated technical analysis of public MEXC Futures market data for informational purposes only
             and are not financial advice. Futures trading involves substantial risk of loss. Always verify live prices on
             MEXC before acting. Data status is labeled Live, Cached, or Fallback and is never silently replaced with
             synthetic prices.

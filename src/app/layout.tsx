@@ -16,12 +16,18 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MEXC Futures Signals",
-  description: "Live MEXC Futures scanner with long and short technical signals, charts, and risk tools.",
-  applicationName: "MEXC Futures Signals",
+  title: "UMAIR_FX — MEXC Futures Signals",
+  description: "UMAIR_FX — Live MEXC Futures Signals & Analytics",
+  applicationName: "UMAIR_FX",
+  openGraph: {
+    title: "UMAIR_FX — MEXC Futures Signals",
+    description: "UMAIR_FX — Live MEXC Futures Signals & Analytics",
+    siteName: "UMAIR_FX",
+    type: "website",
+  },
   appleWebApp: {
     capable: true,
-    title: "MEXC Signals",
+    title: "UMAIR_FX",
     statusBarStyle: "black-translucent",
   },
   icons: {

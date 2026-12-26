@@ -82,7 +82,7 @@ export function copySignalText(signal: {
 }): string {
   const p = (n: number) => formatPrice(n, signal.priceScale);
   return [
-    `MEXC FUTURES SIGNAL`,
+    `UMAIR_FX  |  MEXC FUTURES SIGNAL`,
     `${signal.symbol}  |  ${signal.direction}  |  ${signal.timeframe}`,
     `Entry: ${p(signal.entry)}  (zone ${p(signal.entryLow)} – ${p(signal.entryHigh)})`,
     `TP1: ${p(signal.tp1)}  (${formatPct(signal.tp1Pct / 100)})`,
