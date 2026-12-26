@@ -1,5 +1,7 @@
 import { getMarketSnapshot } from "@/lib/market";
 
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);

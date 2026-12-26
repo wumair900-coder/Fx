@@ -20,6 +20,15 @@ type HistorySignal = Signal & { status: string; createdAt: string };
 
 const REFRESH_SECONDS = 60;
 
+async function readJson<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(res.ok ? "Unexpected server response" : `Request failed (${res.status})`);
+  }
+}
+
 export default function Terminal({
   initialOverview = null,
   initialMeta = null,
@@ -51,6 +60,8 @@ export default function Terminal({
   const [selected, setSelected] = useState<Signal | null>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [chartTf, setChartTf] = useState<Timeframe>("1h");
+  const signalsRef = useRef<Signal[]>(initialSignals);
+  const overviewRef = useRef<MarketOverview | null>(initialOverview);
   const [loading, setLoading] = useState(initialPending || (!initialSignals.length && !initialError));
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
@@ -75,10 +86,13 @@ export default function Terminal({
 
   const loadMarket = useCallback(async () => {
     const res = await fetch(`/api/market?scope=${scope}`, { cache: "no-store" });
-    const json = await res.json();
+    const json = await readJson<{ error?: string; overview?: MarketOverview; meta?: SourceMeta }>(res);
     if (!res.ok) throw new Error(json.error || "Market data unavailable");
-    setOverview(json.overview);
-    setMeta(json.meta);
+    if (json.overview) {
+      overviewRef.current = json.overview;
+      setOverview(json.overview);
+    }
+    if (json.meta) setMeta(json.meta);
   }, [scope]);
 
   const loadSignals = useCallback(
@@ -86,12 +100,26 @@ export default function Terminal({
       setScanning(true);
       try {
         const res = await fetch(`/api/signals/daily?tf=${tf}${refresh ? "&refresh=1" : ""}`, { cache: "no-store" });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Signal scan failed");
+        const json = await readJson<{
+          error?: string;
+          signals?: Signal[];
+          overview?: MarketOverview;
+          meta?: SourceMeta;
+        }>(res);
         const nextSignals = json.signals || [];
-        if (!nextSignals.length) throw new Error(json.error || "Daily scan returned no signals");
+        if (!res.ok || !nextSignals.length) {
+          if (signalsRef.current.length) {
+            setError(json.error || "Live refresh failed; showing the last available signals");
+            return;
+          }
+          throw new Error(json.error || "Signal scan failed");
+        }
+        signalsRef.current = nextSignals;
         setSignals(nextSignals);
-        if (json.overview) setOverview(json.overview);
+        if (json.overview) {
+          overviewRef.current = json.overview;
+          setOverview(json.overview);
+        }
         if (json.meta) setMeta(json.meta);
         setError(null);
       } finally {
@@ -122,20 +150,39 @@ export default function Terminal({
     listingsAbort.current = controller;
     const seq = ++listingsSeq.current;
     const res = await fetch(`/api/listings?${params.toString()}`, { cache: "no-store", signal: controller.signal });
-    const json = await res.json();
+    const json = await readJson<{
+      error?: string;
+      listings?: Listing[];
+      overview?: MarketOverview;
+      meta?: SourceMeta;
+    }>(res);
     if (seq !== listingsSeq.current) return;
     if (!res.ok) throw new Error(json.error || "Listings unavailable");
     setListings(json.listings || []);
-    if (json.overview) setOverview(json.overview);
+    if (json.overview) {
+      overviewRef.current = json.overview;
+      setOverview(json.overview);
+    }
     if (json.meta) setMeta(json.meta);
   }, [query, scope, sort, tf, minVolume, onlyNew, bias, minChange, funding]);
 
   const loadHistory = useCallback(async () => {
     const res = await fetch("/api/signals/history", { cache: "no-store" });
-    const json = await res.json();
+    const json = await readJson<{
+      error?: string;
+      signals?: HistorySignal[];
+      summary?: {
+        total: number;
+        active: number;
+        closed: number;
+        tpHits: number;
+        slHits: number;
+        hitRate: number;
+      };
+    }>(res);
     if (!res.ok) throw new Error(json.error || "History unavailable");
     setHistory(json.signals || []);
-    setSummary(json.summary);
+    if (json.summary) setSummary(json.summary);
   }, []);
 
   const analyzePair = useCallback(
@@ -145,12 +192,17 @@ export default function Terminal({
         const res = await fetch(`/api/signals/analyze?symbol=${encodeURIComponent(symbol)}&tf=${timeframe}`, {
           cache: "no-store",
         });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Analysis failed");
+        const json = await readJson<{
+          error?: string;
+          signal?: Signal | null;
+          listing?: Listing | null;
+          meta?: SourceMeta;
+        }>(res);
+        if (!res.ok || !json.signal) throw new Error(json.error || "Analysis failed");
         setSelected(json.signal);
-        setSelectedListing(json.listing);
+        setSelectedListing(json.listing ?? null);
         setChartTf(timeframe);
-        setMeta(json.meta);
+        if (json.meta) setMeta(json.meta);
         setError(null);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Analysis failed");
@@ -163,7 +215,7 @@ export default function Terminal({
 
   useEffect(() => {
     fetch("/api/session", { cache: "no-store" })
-      .then((r) => r.json())
+      .then((r) => readJson<{ verified: boolean; name: string; email: string }>(r))
       .then(setSession)
       .catch(() => setSession({ verified: false, name: "", email: "" }));
   }, []);
@@ -171,12 +223,15 @@ export default function Terminal({
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      setLoading(true);
+      if (!signalsRef.current.length) setLoading(true);
       try {
-        await loadMarket();
+        try {
+          await loadMarket();
+        } catch (err) {
+          if (!overviewRef.current) throw err;
+        }
         if (view === "signals") await loadSignals(false);
         if (view === "history") await loadHistory();
-        if (!cancelled) setError(null);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
       } finally {

@@ -1,4 +1,4 @@
-import { mapLimit, readCache, withInflight, writeCache } from "./cache";
+import { mapLimit, readCache, readDiskCache, withInflight, writeCache } from "./cache";
 import { analyzeCandles } from "./engine";
 import { getContractDetails, getKlines, getTickers, isActiveContract, isActiveUsdtPerpetual } from "./mexc";
 import type {
@@ -115,7 +115,7 @@ export async function analyzeSymbol(
   if (!detail || !ticker) {
     throw new Error(`Unknown MEXC futures contract ${symbol}`);
   }
-  const klines = await getKlines(symbol, timeframe);
+  const klines = await getKlines(symbol, timeframe, 200);
   const source = worseSource(market.meta.source, klines.meta.source);
   const signal = analyzeCandles({
     symbol,
@@ -162,10 +162,43 @@ export async function attachBiases(listings: Listing[], timeframe: Timeframe, li
   });
 }
 
+type DailyPayload = { signals: Signal[]; meta: SourceMeta; scanned: number; overview: MarketOverview };
+
+async function readDailyFallback(cacheKey: string, error: string | null): Promise<DailyPayload | null> {
+  const memory = readCache<DailyPayload>(cacheKey);
+  if (memory?.value.signals.length) {
+    return {
+      ...memory.value,
+      meta: {
+        source: "fallback",
+        fetchedAt: new Date(memory.storedAt).toISOString(),
+        stale: true,
+        error,
+        live: false,
+      },
+    };
+  }
+  const disk = await readDiskCache<DailyPayload>(cacheKey);
+  if (disk?.value.signals.length) {
+    writeCache(cacheKey, disk.value, 30_000);
+    return {
+      ...disk.value,
+      meta: {
+        source: "fallback",
+        fetchedAt: new Date(disk.storedAt).toISOString(),
+        stale: true,
+        error,
+        live: false,
+      },
+    };
+  }
+  return null;
+}
+
 export async function scanDailySignals(timeframe: Timeframe, force = false) {
   const cacheKey = `daily:${timeframe}`;
   if (!force) {
-    const cached = readCache<{ signals: Signal[]; meta: SourceMeta; scanned: number; overview: MarketOverview }>(cacheKey);
+    const cached = readCache<DailyPayload>(cacheKey);
     if (cached?.fresh && cached.value.signals.length) {
       return { ...cached.value, meta: { ...cached.value.meta, source: "cached" as const, live: false, stale: true } };
     }
@@ -176,46 +209,57 @@ export async function scanDailySignals(timeframe: Timeframe, force = false) {
 
 async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: string) {
   if (!force) {
-    const cached = readCache<{ signals: Signal[]; meta: SourceMeta; scanned: number; overview: MarketOverview }>(cacheKey);
+    const cached = readCache<DailyPayload>(cacheKey);
     if (cached?.fresh && cached.value.signals.length) {
       return { ...cached.value, meta: { ...cached.value.meta, source: "cached" as const, live: false, stale: true } };
     }
   }
 
-  const market = await getMarketSnapshot("usdt");
-  const liquid = market.listings.filter((l) => l.amount24 >= 1_000_000).slice(0, 36);
-  const newest = market.listings.filter((l) => l.isNew).slice(0, 6);
-  const universe = [...liquid];
-  for (const item of newest) {
-    if (!universe.some((u) => u.symbol === item.symbol)) universe.push(item);
-  }
-
-  const analyzed = await mapLimit(universe, 5, async (listing) => {
-    try {
-      return await analyzeSymbol(listing.symbol, timeframe, market);
-    } catch {
-      return { signal: null, meta: market.meta, listing };
+  try {
+    const market = await getMarketSnapshot("usdt");
+    const liquid = market.listings.filter((l) => l.amount24 >= 1_000_000).slice(0, 36);
+    const newest = market.listings.filter((l) => l.isNew).slice(0, 6);
+    const universe = [...liquid];
+    for (const item of newest) {
+      if (!universe.some((u) => u.symbol === item.symbol)) universe.push(item);
     }
-  });
 
-  const signals = analyzed
-    .map((row) => row.signal)
-    .filter((s): s is Signal => Boolean(s))
-    .sort((a, b) => b.confidence - a.confidence || Math.abs(b.change24h) - Math.abs(a.change24h))
-    .slice(0, 10);
+    const analyzed = await mapLimit(universe, 4, async (listing) => {
+      try {
+        return await analyzeSymbol(listing.symbol, timeframe, market);
+      } catch {
+        return { signal: null, meta: market.meta, listing };
+      }
+    });
 
-  const source = analyzed.reduce<DataSource>(
-    (acc, row) => worseSource(acc, row.meta.source),
-    market.meta.source,
-  );
-  const meta: SourceMeta = {
-    source: force && source === "cached" ? market.meta.source : source,
-    fetchedAt: new Date().toISOString(),
-    stale: source !== "live",
-    error: market.meta.error,
-    live: source === "live",
-  };
-  const payload = { signals, meta, scanned: universe.length, overview: market.overview };
-  if (signals.length) writeCache(cacheKey, payload, 90_000);
-  return payload;
+    const signals = analyzed
+      .map((row) => row.signal)
+      .filter((s): s is Signal => Boolean(s))
+      .sort((a, b) => b.confidence - a.confidence || Math.abs(b.change24h) - Math.abs(a.change24h))
+      .slice(0, 10);
+
+    const source = analyzed.reduce<DataSource>(
+      (acc, row) => worseSource(acc, row.meta.source),
+      market.meta.source,
+    );
+    const meta: SourceMeta = {
+      source: force && source === "cached" ? market.meta.source : source,
+      fetchedAt: new Date().toISOString(),
+      stale: source !== "live",
+      error: market.meta.error,
+      live: source === "live",
+    };
+    const payload = { signals, meta, scanned: universe.length, overview: market.overview };
+    if (signals.length) {
+      writeCache(cacheKey, payload, 90_000);
+      return payload;
+    }
+    const fallback = await readDailyFallback(cacheKey, "Daily scan returned no MEXC candle signals");
+    return fallback ?? payload;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Daily scan failed";
+    const fallback = await readDailyFallback(cacheKey, message);
+    if (fallback) return fallback;
+    throw error;
+  }
 }

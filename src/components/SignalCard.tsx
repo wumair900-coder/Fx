@@ -75,7 +75,7 @@ export default function SignalCard({
         </div>
       </div>
       <ul className="reasons">
-        {signal.reasons.map((reason) => (
+        {(signal.reasons || []).map((reason) => (
           <li key={reason}>{reason}</li>
         ))}
       </ul>

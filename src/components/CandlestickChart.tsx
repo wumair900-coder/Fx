@@ -35,6 +35,7 @@ export default function CandlestickChart({ symbol, timeframe, onTimeframe, signa
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    try {
     const chart = createChart(host, {
       autoSize: true,
       layout: {
@@ -73,6 +74,11 @@ export default function CandlestickChart({ symbol, timeframe, onTimeframe, signa
       candleRef.current = null;
       volumeRef.current = null;
     };
+    } catch {
+      chartRef.current = null;
+      candleRef.current = null;
+      volumeRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
@@ -82,7 +88,14 @@ export default function CandlestickChart({ symbol, timeframe, onTimeframe, signa
         const res = await fetch(`/api/klines?symbol=${encodeURIComponent(symbol)}&tf=${timeframe}`, {
           cache: "no-store",
         });
-        const json = await res.json();
+        const text = await res.text();
+        let json: { error?: string; candles?: Candle[]; meta?: { source?: string } } = {};
+        try {
+          json = JSON.parse(text) as typeof json;
+        } catch {
+          if (!cancelled) setStatus("Chart data unavailable");
+          return;
+        }
         if (cancelled) return;
         if (!res.ok) {
           setStatus(json.error || "Chart data unavailable");

@@ -1,3 +1,6 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+
 type CacheEntry<T> = {
   value: T;
   storedAt: number;
@@ -9,6 +12,8 @@ const store = globalThis as unknown as {
   mexcInflight?: Map<string, Promise<unknown>>;
 };
 
+const DISK_DIR = "/tmp/mexc-signals-cache";
+
 function cacheMap() {
   store.mexcCache ??= new Map();
   return store.mexcCache;
@@ -17,6 +22,10 @@ function cacheMap() {
 function inflightMap() {
   store.mexcInflight ??= new Map();
   return store.mexcInflight;
+}
+
+function diskPath(key: string) {
+  return path.join(DISK_DIR, `${key.replace(/[^a-zA-Z0-9._-]+/g, "_")}.json`);
 }
 
 export function readCache<T>(key: string): { value: T; storedAt: number; fresh: boolean } | null {
@@ -31,6 +40,27 @@ export function writeCache<T>(key: string, value: T, ttlMs: number) {
     storedAt: Date.now(),
     expiresAt: Date.now() + ttlMs,
   });
+  void writeDiskCache(key, value);
+}
+
+export async function readDiskCache<T>(key: string): Promise<{ value: T; storedAt: number } | null> {
+  try {
+    const raw = await readFile(diskPath(key), "utf8");
+    const parsed = JSON.parse(raw) as { value: T; storedAt: number };
+    if (!parsed || parsed.value == null || !Number.isFinite(parsed.storedAt)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeDiskCache<T>(key: string, value: T) {
+  try {
+    await mkdir(DISK_DIR, { recursive: true });
+    await writeFile(diskPath(key), JSON.stringify({ value, storedAt: Date.now() }), "utf8");
+  } catch {
+    // Serverless disks can be missing or full; memory cache still serves this instance.
+  }
 }
 
 export async function withInflight<T>(key: string, fn: () => Promise<T>): Promise<T> {

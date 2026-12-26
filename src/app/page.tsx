@@ -15,22 +15,31 @@ type InitialBoard = {
 
 async function loadInitialBoard(): Promise<InitialBoard> {
   await connection();
-  try {
-    const [market, daily] = await Promise.all([getMarketSnapshot("usdt"), scanDailySignals("1h", false)]);
-    return {
-      overview: daily.overview ?? market.overview,
-      meta: daily.meta.source === "fallback" ? market.meta : daily.meta,
-      signals: daily.signals,
-      error: daily.signals.length ? null : "Daily scan returned no MEXC candle signals",
-    };
-  } catch (error) {
-    return {
-      overview: null,
-      meta: null,
-      signals: [],
-      error: error instanceof Error ? error.message : "Failed to load MEXC market data",
-    };
-  }
+  const [marketResult, dailyResult] = await Promise.allSettled([
+    getMarketSnapshot("usdt"),
+    scanDailySignals("1h", false),
+  ]);
+  const market = marketResult.status === "fulfilled" ? marketResult.value : null;
+  const daily = dailyResult.status === "fulfilled" ? dailyResult.value : null;
+  const signals = daily?.signals ?? [];
+  const error =
+    signals.length > 0
+      ? null
+      : dailyResult.status === "rejected"
+        ? dailyResult.reason instanceof Error
+          ? dailyResult.reason.message
+          : "Failed to load MEXC market data"
+        : marketResult.status === "rejected"
+          ? marketResult.reason instanceof Error
+            ? marketResult.reason.message
+            : "Failed to load MEXC market data"
+          : "Daily scan returned no MEXC candle signals";
+  return {
+    overview: daily?.overview ?? market?.overview ?? null,
+    meta: daily?.meta ?? market?.meta ?? null,
+    signals,
+    error,
+  };
 }
 
 async function LiveTerminal() {

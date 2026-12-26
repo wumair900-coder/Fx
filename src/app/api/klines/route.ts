@@ -2,6 +2,8 @@ import { getKlines } from "@/lib/mexc";
 import type { Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
+export const maxDuration = 30;
+
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
