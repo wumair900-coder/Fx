@@ -1,5 +1,6 @@
 import { analyzeSymbol } from "@/lib/market";
 import { persistSignals } from "@/lib/store";
+import { ensureTracker } from "@/lib/tracker";
 import type { Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
@@ -19,10 +20,13 @@ export async function GET(request: Request) {
         { status: 422 },
       );
     }
+    ensureTracker();
     try {
       await persistSignals([result.signal], "manual");
-    } catch {
-      // History persistence must not block live signal delivery.
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to persist analyzed signal";
+      console.error("Failed to persist analyzed signal", error);
+      return Response.json({ error: message, signal: null }, { status: 503 });
     }
     return Response.json(result);
   } catch (error) {

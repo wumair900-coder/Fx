@@ -1,5 +1,6 @@
 import { attachChartCandles, scanDailySignals } from "@/lib/market";
 import { enrichDailySignals } from "@/lib/store";
+import { ensureTracker, runMonitorCycle } from "@/lib/tracker";
 import type { Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
@@ -21,16 +22,23 @@ export async function GET(request: Request) {
         { status: 503 },
       );
     }
+    ensureTracker();
     let signals = result.signals;
     try {
       signals = await enrichDailySignals(result.signals);
-    } catch {
-      // History persistence and hit checks must not block live signal delivery.
+      await runMonitorCycle();
+      signals = await enrichDailySignals(result.signals);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to persist or monitor daily signals";
+      console.error("Failed to persist or monitor daily signals", error);
+      return Response.json({ error: message, signals: [] }, { status: 503 });
     }
     try {
       signals = await attachChartCandles(signals);
-    } catch {
-      // Cards can still refresh candles from /api/klines if the batch attach fails.
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to attach live candles";
+      console.error(message, error);
+      return Response.json({ error: message, signals }, { status: 503 });
     }
     return Response.json({ ...result, signals });
   } catch (error) {

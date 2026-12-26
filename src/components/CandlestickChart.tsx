@@ -13,7 +13,7 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { priceDigits } from "@/lib/format";
+import { formatTime, priceDigits, tradeCloseLabel } from "@/lib/format";
 import type { Candle, Signal, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
@@ -23,7 +23,25 @@ type Props = {
   symbol: string;
   timeframe: Timeframe;
   onTimeframe: (tf: Timeframe) => void;
-  signal?: Pick<Signal, "entry" | "tp1" | "tp2" | "tp3" | "sl" | "direction" | "currentPrice" | "lastPrice" | "priceScale"> | null;
+  signal?: Pick<
+    Signal,
+    | "entry"
+    | "tp1"
+    | "tp2"
+    | "tp3"
+    | "sl"
+    | "direction"
+    | "currentPrice"
+    | "lastPrice"
+    | "priceScale"
+    | "liquidationPrice"
+    | "status"
+    | "createdAt"
+    | "timestamp"
+    | "closedAt"
+    | "slHitAt"
+    | "tp3HitAt"
+  > | null;
   initialCandles?: Candle[];
   height?: number;
   interactive?: boolean;
@@ -126,6 +144,24 @@ export default function CandlestickChart({
           type: "price",
           precision,
           minMove: Number((10 ** -precision).toFixed(precision)),
+        },
+        autoscaleInfoProvider: (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+          const base = original();
+          const levels = [
+            signalRef.current?.entry,
+            signalRef.current?.tp1,
+            signalRef.current?.tp2,
+            signalRef.current?.tp3,
+            signalRef.current?.sl,
+            signalRef.current?.liquidationPrice,
+          ].filter((value): value is number => Number.isFinite(value));
+          if (!base || !levels.length) return base;
+          return {
+            priceRange: {
+              minValue: Math.min(base.priceRange.minValue, ...levels),
+              maxValue: Math.max(base.priceRange.maxValue, ...levels),
+            },
+          };
         },
       });
       const volume = chart.addSeries(HistogramSeries, {
@@ -248,6 +284,7 @@ export default function CandlestickChart({
       signal ? { price: signal.tp2, color: "#3ddc97", title: "TP2" } : null,
       signal ? { price: signal.tp3, color: "#7dffc3", title: "TP3" } : null,
       signal ? { price: signal.sl, color: "#f6465d", title: "SL" } : null,
+      signal?.liquidationPrice ? { price: signal.liquidationPrice, color: "#ff7ad9", title: "LIQ" } : null,
       (signal?.currentPrice ?? signal?.lastPrice ?? livePrice) > 0
         ? { price: signal?.currentPrice ?? signal?.lastPrice ?? livePrice, color: "#3d8bfd", title: "Live" }
         : null,
@@ -289,7 +326,15 @@ export default function CandlestickChart({
           </button>
         ) : null}
       </div>
-      <div className="chart-wrap" ref={hostRef} style={{ height }} />
+      {signal ? (
+        <div className="chart-trade-times">
+          <span>Opened: {formatTime(signal.createdAt || signal.timestamp || "")}</span>
+          <span>{tradeCloseLabel(signal)}</span>
+        </div>
+      ) : null}
+      <div className="chart-stage">
+        <div className="chart-wrap" ref={hostRef} style={{ height }} />
+      </div>
       {failed ? <div className="chart-fallback">Chart canvas could not start. Price levels remain listed above.</div> : null}
     </div>
   );

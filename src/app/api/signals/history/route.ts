@@ -1,30 +1,20 @@
+import { resolveFeePct } from "@/config/trading";
 import { listHistory } from "@/lib/store";
+import { ensureTracker, runMonitorCycle } from "@/lib/tracker";
 
 export const maxDuration = 60;
 
-export async function GET() {
+export async function GET(request: Request) {
+  ensureTracker();
   try {
-    const history = await listHistory();
-    return Response.json(history);
+    const fee = resolveFeePct(new URL(request.url).searchParams.get("fee"));
+    await runMonitorCycle();
+    const history = await listHistory(fee);
+    return Response.json({ ...history, feePct: fee });
   } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error;
     const message = error instanceof Error ? error.message : "Failed to load signal history";
-    return Response.json({
-      error: message,
-      signals: [],
-      events: [],
-      summary: {
-        total: 0,
-        active: 0,
-        closed: 0,
-        tpHits: 0,
-        tp1Hits: 0,
-        tp2Hits: 0,
-        tp3Hits: 0,
-        slHits: 0,
-        hitRate: 0,
-        winRate: 0,
-        cumulativePnl: 0,
-      },
-    });
+    console.error("Failed to load signal history", error);
+    return Response.json({ error: message }, { status: 503 });
   }
 }

@@ -61,25 +61,31 @@ export function mergeVault(server: VaultSignal[], local: VaultSignal[] = readVau
 export function summarizeVault(signals: VaultSignal[]): HistorySummary {
   const total = signals.length;
   const statusOf = (s: VaultSignal) => String(s.status || "ACTIVE");
-  const active = signals.filter((s) => ["ACTIVE", "Active", "TP1_HIT", "TP2_HIT", "TP1 Hit", "TP2 Hit"].includes(statusOf(s))).length;
+  const active = signals.filter((s) => ["ACTIVE", "OPEN", "Open", "Active", "TP1_HIT", "TP2_HIT", "TP1 Hit", "TP2 Hit"].includes(statusOf(s))).length;
   const tp1Hits = signals.filter((s) => s.tp1HitAt || ["TP1_HIT", "TP2_HIT", "TP3_HIT", "TP1 Hit", "TP2 Hit", "TP3 Hit"].includes(statusOf(s))).length;
   const tp2Hits = signals.filter((s) => s.tp2HitAt || ["TP2_HIT", "TP3_HIT", "TP2 Hit", "TP3 Hit"].includes(statusOf(s))).length;
   const tp3Hits = signals.filter((s) => s.tp3HitAt || statusOf(s) === "TP3_HIT" || statusOf(s) === "TP3 Hit").length;
   const slHits = signals.filter((s) => s.slHitAt || statusOf(s) === "SL_HIT" || statusOf(s) === "SL Hit").length;
-  const decided = tp3Hits + slHits;
+  const tpHits = signals.filter((s) => {
+    const status = statusOf(s);
+    return (s.tp1HitAt || ["TP1_HIT", "TP2_HIT", "TP3_HIT", "TP_HIT", "TP1 Hit", "TP2 Hit", "TP3 Hit", "TP Hit"].includes(status)) && status !== "SL_HIT" && status !== "SL Hit";
+  }).length;
+  const decided = tpHits + slHits;
   const cumulativePnl = signals.reduce((sum, s) => sum + (Number(s.pnlPercent) || 0), 0);
+  const cumulativeLeveragedPnl = signals.reduce((sum, s) => sum + (Number(s.leveragedPnlPct ?? (Number(s.pnlPercent) || 0) * (s.leverage || 20)) || 0), 0);
   return {
     total,
     active,
     closed: total - active,
-    tpHits: signals.filter((s) => ["TP1_HIT", "TP2_HIT", "TP3_HIT", "TP1 Hit", "TP2 Hit", "TP3 Hit"].includes(statusOf(s))).length,
+    tpHits,
     tp1Hits,
     tp2Hits,
     tp3Hits,
     slHits,
-    hitRate: decided ? tp3Hits / decided : 0,
-    winRate: decided ? tp3Hits / decided : 0,
+    hitRate: decided ? tpHits / decided : 0,
+    winRate: decided ? tpHits / decided : 0,
     cumulativePnl: Number(cumulativePnl.toFixed(4)),
+    cumulativeLeveragedPnl: Number(cumulativeLeveragedPnl.toFixed(4)),
   };
 }
 

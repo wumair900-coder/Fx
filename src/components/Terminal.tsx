@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
 import InstallAppButton from "./InstallAppButton";
+import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
 import {
   formatChangePct,
@@ -14,7 +15,8 @@ import {
   signedClass,
 } from "@/lib/format";
 import { statusLabel } from "@/lib/hits";
-import { downloadText, historyToCsv, mergeVault, summarizeVault } from "@/lib/vault";
+import { formatLeveragedPnl } from "@/lib/leverage";
+import { downloadText, historyToCsv } from "@/lib/vault";
 import type { HistorySummary, Listing, MarketOverview, Signal, SourceMeta, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
@@ -76,6 +78,7 @@ export default function Terminal({
   const [summary, setSummary] = useState<HistorySummary | null>(null);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [historyQuery, setHistoryQuery] = useState("");
+  const [feePct, setFeePct] = useState("0.1");
   const [checkingHits, setCheckingHits] = useState(false);
   const [selected, setSelected] = useState<Signal | null>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
@@ -100,7 +103,7 @@ export default function Terminal({
   const [calc, setCalc] = useState({
     balance: "1000",
     risk: "1",
-    leverage: "5",
+    leverage: "20",
     entry: "",
     sl: "",
     tp: "",
@@ -138,7 +141,26 @@ export default function Terminal({
         }
         const mergedSignals = nextSignals.map((signal) => {
           const previous = signalsRef.current.find((item) => item.id === signal.id);
-          return previous?.candles?.length && !signal.candles?.length ? { ...signal, candles: previous.candles } : signal;
+          const withCandles = previous?.candles?.length && !signal.candles?.length ? { ...signal, candles: previous.candles } : signal;
+          if (!previous) return withCandles;
+          return {
+            ...withCandles,
+            entry: previous.createdAt ? previous.entry : withCandles.entry,
+            entryLow: previous.createdAt ? previous.entryLow : withCandles.entryLow,
+            entryHigh: previous.createdAt ? previous.entryHigh : withCandles.entryHigh,
+            tp1: previous.createdAt ? previous.tp1 : withCandles.tp1,
+            tp2: previous.createdAt ? previous.tp2 : withCandles.tp2,
+            tp3: previous.createdAt ? previous.tp3 : withCandles.tp3,
+            sl: previous.createdAt ? previous.sl : withCandles.sl,
+            leverage: withCandles.leverage ?? previous.leverage,
+            liquidationPrice: withCandles.liquidationPrice ?? previous.liquidationPrice,
+            slBeyondLiquidation: withCandles.slBeyondLiquidation ?? previous.slBeyondLiquidation,
+            status: withCandles.status ?? previous.status,
+            createdAt: withCandles.createdAt ?? previous.createdAt,
+            closedAt: withCandles.closedAt ?? previous.closedAt,
+            closePrice: withCandles.closePrice ?? previous.closePrice,
+            leveragedPnlPct: withCandles.leveragedPnlPct ?? previous.leveragedPnlPct,
+          };
         });
         signalsRef.current = mergedSignals;
         setSignals(mergedSignals);
@@ -152,7 +174,6 @@ export default function Terminal({
           setOverview(nextOverview);
         }
         if (json.meta) setMeta(json.meta);
-        mergeVault(mergedSignals);
         if (!silent) setError(null);
       } finally {
         if (!silent) setScanning(false);
@@ -199,38 +220,53 @@ export default function Terminal({
   }, [query, scope, sort, tf, minVolume, onlyNew, bias, minChange, funding]);
 
   const loadHistory = useCallback(async () => {
-    const res = await fetch("/api/signals/history", { cache: "no-store" });
+    const res = await fetch(`/api/signals/history?fee=${encodeURIComponent(feePct)}`, { cache: "no-store" });
     const json = await readJson<{
       error?: string;
       signals?: HistorySignal[];
       summary?: HistorySummary;
     }>(res);
     if (!res.ok) throw new Error(json.error || "History unavailable");
-    const merged = mergeVault((json.signals || []) as HistorySignal[]);
-    setHistory(merged as HistorySignal[]);
-    setSummary(json.summary ?? summarizeVault(merged));
-  }, []);
+    setHistory((json.signals || []) as HistorySignal[]);
+    if (!json.summary) throw new Error("History response did not include database counters");
+    setSummary(json.summary);
+  }, [feePct]);
 
   const checkLiveHits = useCallback(async (silent = false) => {
     if (!silent) setCheckingHits(true);
     try {
-      const res = await fetch("/api/signals/check-hits", { cache: "no-store" });
+      const res = await fetch(`/api/signals/check-hits?fee=${encodeURIComponent(feePct)}`, { cache: "no-store" });
       const json = await readJson<{ error?: string; signals?: HistorySignal[]; summary?: HistorySummary }>(res);
-      const merged = mergeVault((json.signals || []) as HistorySignal[]);
-      setHistory(merged as HistorySignal[]);
-      if (json.summary) setSummary(json.summary);
-      else setSummary(summarizeVault(merged));
+      if (!res.ok) throw new Error(json.error || "Hit check failed");
+      setHistory((json.signals || []) as HistorySignal[]);
+      if (!json.summary) throw new Error("Hit check response did not include database counters");
+      setSummary(json.summary);
       setSignals((prev) =>
         prev.map((signal) => {
-          const saved = merged.find((item) => item.id === signal.id);
+          const saved = (json.signals || []).find((item) => item.id === signal.id);
           return saved
             ? {
                 ...signal,
+                entry: saved.entry,
+                entryLow: saved.entryLow,
+                entryHigh: saved.entryHigh,
+                tp1: saved.tp1,
+                tp2: saved.tp2,
+                tp3: saved.tp3,
+                sl: saved.sl,
+                leverage: saved.leverage,
+                liquidationPrice: saved.liquidationPrice,
+                slBeyondLiquidation: saved.slBeyondLiquidation,
                 status: saved.status,
                 currentPrice: saved.currentPrice,
                 lastPrice: saved.currentPrice ?? saved.lastPrice,
                 hitPrice: saved.hitPrice,
+                closePrice: saved.closePrice,
+                closedAt: saved.closedAt,
+                createdAt: saved.createdAt,
+                timestamp: saved.createdAt || saved.timestamp,
                 pnlPercent: saved.pnlPercent,
+                leveragedPnlPct: saved.leveragedPnlPct,
                 tp1HitAt: saved.tp1HitAt,
                 tp2HitAt: saved.tp2HitAt,
                 tp3HitAt: saved.tp3HitAt,
@@ -239,10 +275,13 @@ export default function Terminal({
             : signal;
         }),
       );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Hit check failed");
+      throw err;
     } finally {
       if (!silent) setCheckingHits(false);
     }
-  }, []);
+  }, [feePct]);
 
   const analyzePair = useCallback(
     async (symbol: string, timeframe: Timeframe) => {
@@ -291,7 +330,7 @@ export default function Terminal({
         }
         if (view === "signals") await loadSignals(false);
         if (view === "history") await loadHistory();
-        await checkLiveHits().catch(() => undefined);
+        await checkLiveHits();
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
       } finally {
@@ -353,8 +392,8 @@ export default function Terminal({
     return history.filter((item) => {
       if (q && !item.symbol.includes(q)) return false;
       const status = String(item.status || "ACTIVE");
-      if (historyFilter === "active") return ["ACTIVE", "Active", "TP1_HIT", "TP2_HIT", "TP1 Hit", "TP2 Hit"].includes(status);
-      if (historyFilter === "tp") return ["TP1_HIT", "TP2_HIT", "TP3_HIT", "TP1 Hit", "TP2 Hit", "TP3 Hit"].includes(status);
+      if (historyFilter === "active") return ["ACTIVE", "OPEN", "Open", "Active", "TP1_HIT", "TP2_HIT", "TP1 Hit", "TP2 Hit"].includes(status);
+      if (historyFilter === "tp") return ["TP1_HIT", "TP2_HIT", "TP3_HIT", "TP_HIT", "TP1 Hit", "TP2 Hit", "TP3 Hit", "TP Hit"].includes(status);
       if (historyFilter === "sl") return status === "SL_HIT" || status === "SL Hit";
       if (historyFilter === "LONG" || historyFilter === "SHORT") return item.direction === historyFilter;
       return true;
@@ -414,9 +453,10 @@ export default function Terminal({
             <i className="dot" />
             {autoRefresh ? `Auto 30s Refresh ON · ${countdown}s` : "Auto 30s Refresh OFF"}
           </button>
-          <span className="pill">
+          <span className="pill session-pill">
             {session?.verified ? session.name || session.email || "Signed in" : "Sign-in via Grok Bot"}
           </span>
+          <ShareAppButton />
           <InstallAppButton />
         </div>
       </header>
@@ -460,38 +500,50 @@ export default function Terminal({
 
       <section className="analytics-bar">
         <div className="stat">
-          <span>Saved signals</span>
+          <span>Total Signals</span>
           <strong className="num">{summary?.total ?? 0}</strong>
         </div>
         <div className="stat">
-          <span>Active trades</span>
+          <span>Active</span>
           <strong className="num">{summary?.active ?? 0}</strong>
         </div>
         <div className="stat">
-          <span>TP hits</span>
+          <span>TP Hits</span>
           <strong className="num up">
             {summary?.tpHits ?? 0}
             <small>
               {" "}
-              {summary?.tp1Hits ?? 0}/{summary?.tp2Hits ?? 0}/{summary?.tp3Hits ?? 0}
+              TP1 {summary?.tp1Hits ?? 0} · TP2 {summary?.tp2Hits ?? 0} · TP3 {summary?.tp3Hits ?? 0}
             </small>
           </strong>
         </div>
         <div className="stat">
-          <span>SL hits</span>
+          <span>SL Hits (Losses)</span>
           <strong className="num down">{summary?.slHits ?? 0}</strong>
         </div>
         <div className="stat">
-          <span>Live win rate</span>
+          <span>Win Rate</span>
           <strong className="num">{summary ? `${(summary.winRate * 100).toFixed(1)}%` : "—"}</strong>
         </div>
         <div className="stat">
-          <span>Cumulative PnL</span>
-          <strong className={`num ${(summary?.cumulativePnl ?? 0) >= 0 ? "up" : "down"}`}>
-            {summary ? `${summary.cumulativePnl >= 0 ? "+" : ""}${summary.cumulativePnl.toFixed(2)}%` : "—"}
+          <span>Total Leveraged PnL</span>
+          <strong className={`num ${(summary?.cumulativeLeveragedPnl ?? 0) >= 0 ? "up" : "down"}`}>
+            {summary ? formatLeveragedPnl(summary.cumulativeLeveragedPnl ?? 0) : "—"}
           </strong>
         </div>
       </section>
+      <div className="fee-bar">
+        <label>
+          Fee %
+          <input
+            className="num"
+            value={feePct}
+            onChange={(event) => setFeePct(event.target.value)}
+            inputMode="decimal"
+          />
+        </label>
+        <span>Net leveraged PnL subtracts round-trip fee × leverage. Default 0.1%.</span>
+      </div>
 
       <div className="workspace">
         <nav className="sidenav">
@@ -751,7 +803,7 @@ export default function Terminal({
               <div className="toolbar">
                 <div>
                   <h2>Saved History / Trade Log</h2>
-                  <p>Every signal, TP hit, and SL hit is stored on the server and mirrored in this browser vault.</p>
+                  <p>Every signal, TP hit, and SL hit is stored in the database. Counters come from those saved rows.</p>
                 </div>
                 <div className="controls">
                   <button className="btn primary" type="button" disabled={checkingHits} onClick={() => checkLiveHits()}>
@@ -809,13 +861,17 @@ export default function Terminal({
                       <th>Pair</th>
                       <th>Side</th>
                       <th>Status</th>
+                      <th>Result</th>
                       <th>Entry</th>
                       <th>SL</th>
                       <th>TP1</th>
                       <th>TP2</th>
                       <th>TP3</th>
                       <th>Hit price</th>
-                      <th>PnL%</th>
+                      <th>Lev</th>
+                      <th>Liq</th>
+                      <th>Lev PnL</th>
+                      <th>Closed</th>
                       <th>Grade</th>
                     </tr>
                   </thead>
@@ -832,15 +888,28 @@ export default function Terminal({
                             {statusLabel(item.status)}
                           </span>
                         </td>
+                        <td>
+                          {item.result ? (
+                            <span className={`status-badge ${item.result === "WIN" ? "status-tp3_hit" : "status-sl_hit"}`}>{item.result}</span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td className="num">{formatPrice(item.entry, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.sl, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.tp1, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.tp2, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.tp3, item.priceScale)}</td>
-                        <td className="num">{item.hitPrice ? formatPrice(item.hitPrice, item.priceScale) : "—"}</td>
-                        <td className={`num ${(item.pnlPercent ?? 0) >= 0 ? "up" : "down"}`}>
-                          {(item.pnlPercent ?? 0).toFixed(2)}%
+                        <td className="num">{item.closePrice || item.hitPrice ? formatPrice(item.closePrice ?? item.hitPrice ?? 0, item.priceScale) : "—"}</td>
+                        <td className="num">{item.leverage ?? 20}x</td>
+                        <td className="num">
+                          {item.liquidationPrice ? formatPrice(item.liquidationPrice, item.priceScale) : "—"}
+                          {item.slBeyondLiquidation ? <div className="liq-warning">SL beyond LIQ</div> : null}
                         </td>
+                        <td className={`num ${(item.leveragedPnlPct ?? 0) >= 0 ? "up" : "down"}`}>
+                          {formatLeveragedPnl(item.leveragedPnlPct ?? (item.pnlPercent ?? 0) * (item.leverage ?? 20))}
+                        </td>
+                        <td className="num">{item.closedAt ? formatTime(item.closedAt) : "—"}</td>
                         <td>{item.grade ?? "—"}</td>
                       </tr>
                     ))}
@@ -855,9 +924,14 @@ export default function Terminal({
                       <span className={`dir ${item.direction}`}>{item.direction}</span>
                     </div>
                     <div className="num" style={{ color: "var(--muted)", marginTop: 6, fontSize: 12 }}>
-                      {statusLabel(item.status)} · {item.timeframe} · Entry {formatPrice(item.entry, item.priceScale)} · SL{" "}
-                      {formatPrice(item.sl, item.priceScale)} · TP1 {formatPrice(item.tp1, item.priceScale)} · PnL{" "}
-                      {(item.pnlPercent ?? 0).toFixed(2)}%
+                      {item.result ? `${item.result} · ` : ""}
+                      {statusLabel(item.status)} · {item.timeframe} · {item.leverage ?? 20}x · Entry {formatPrice(item.entry, item.priceScale)} · SL{" "}
+                      {formatPrice(item.sl, item.priceScale)} · TP1 {formatPrice(item.tp1, item.priceScale)} · Liq{" "}
+                      {item.liquidationPrice ? formatPrice(item.liquidationPrice, item.priceScale) : "—"} · Lev PnL{" "}
+                      {formatLeveragedPnl(item.leveragedPnlPct ?? (item.pnlPercent ?? 0) * (item.leverage ?? 20))}
+                      {item.closedAt ? ` · Closed ${formatTime(item.closedAt)}` : ""}
+                      {item.closePrice ? ` · Close ${formatPrice(item.closePrice, item.priceScale)}` : ""}
+                      {item.slBeyondLiquidation ? " · SL beyond liquidation" : ""}
                     </div>
                   </div>
                 ))}
@@ -960,6 +1034,12 @@ export default function Terminal({
             {label}
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event(OPEN_SHARE_EVENT))}
+        >
+          Share
+        </button>
       </nav>
     </div>
   );

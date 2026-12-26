@@ -1,45 +1,28 @@
-import { checkHits, listHistory } from "@/lib/store";
+import { resolveFeePct } from "@/config/trading";
+import { listHistory } from "@/lib/store";
+import { ensureTracker, runMonitorCycle } from "@/lib/tracker";
 
 export const maxDuration = 60;
 
-async function run() {
+async function run(request: Request) {
+  ensureTracker();
   try {
-    const result = await checkHits();
-    const history = await listHistory();
-    return Response.json({ ok: true, ...result, summary: history.summary, signals: history.signals });
+    const fee = resolveFeePct(new URL(request.url).searchParams.get("fee"));
+    const result = await runMonitorCycle();
+    const history = await listHistory(fee);
+    return Response.json({ ok: true, ...result, feePct: fee, summary: history.summary, signals: history.signals });
   } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error;
     const message = error instanceof Error ? error.message : "Hit check failed";
-    return Response.json(
-      {
-        ok: false,
-        error: message,
-        checked: 0,
-        updated: 0,
-        events: 0,
-        signals: [],
-        summary: {
-          total: 0,
-          active: 0,
-          closed: 0,
-          tpHits: 0,
-          tp1Hits: 0,
-          tp2Hits: 0,
-          tp3Hits: 0,
-          slHits: 0,
-          hitRate: 0,
-          winRate: 0,
-          cumulativePnl: 0,
-        },
-      },
-      { status: 200 },
-    );
+    console.error("Hit check failed", error);
+    return Response.json({ ok: false, error: message }, { status: 503 });
   }
 }
 
-export async function GET() {
-  return run();
+export async function GET(request: Request) {
+  return run(request);
 }
 
-export async function POST() {
-  return run();
+export async function POST(request: Request) {
+  return run(request);
 }

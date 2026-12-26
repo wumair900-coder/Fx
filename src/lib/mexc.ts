@@ -129,6 +129,29 @@ type KlinePayload = {
   vol: number[];
 };
 
+export async function getMinuteKlines(symbol: string, startSec: number, endSec = Math.floor(Date.now() / 1000)) {
+  const start = Math.max(0, Math.floor(startSec));
+  const end = Math.max(start + 60, Math.floor(endSec));
+  const key = `kline1m:${symbol}:${start}:${end}`;
+  return loadCached(key, 5_000, async () => {
+    const path = `/api/v1/contract/kline/${encodeURIComponent(symbol)}?interval=Min1&start=${start}&end=${end}`;
+    const json = await fetchWithRetry<MexcEnvelope<KlinePayload>>(path);
+    const data = json?.data;
+    if (!data?.time?.length) {
+      throw new Error(`MEXC 1m kline returned no candles for ${symbol}`);
+    }
+    const candles: Candle[] = data.time.map((time, i) => ({
+      time,
+      open: Number(data.open[i]),
+      high: Number(data.high[i]),
+      low: Number(data.low[i]),
+      close: Number(data.close[i]),
+      volume: Number(data.vol[i]),
+    }));
+    return candles;
+  });
+}
+
 export async function getKlines(symbol: string, timeframe: Timeframe, bars = 300) {
   const window = Math.max(80, Math.min(500, bars));
   const key = `kline:${symbol}:${timeframe}:${window}`;

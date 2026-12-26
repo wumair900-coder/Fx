@@ -64,6 +64,20 @@ alter table signals add column if not exists tp3_hit_at timestamptz;
 alter table signals add column if not exists sl_hit_at timestamptz;
 alter table signals add column if not exists grade text;
 alter table signals add column if not exists confluence integer;
+alter table signals add column if not exists tp double precision;
+alter table signals add column if not exists leverage double precision;
+alter table signals add column if not exists liquidation_price double precision;
+alter table signals add column if not exists sl_beyond_liquidation boolean not null default false;
+alter table signals add column if not exists close_price double precision;
+alter table signals add column if not exists leveraged_pnl double precision;
+alter table signals add column if not exists candle_time bigint;
+alter table signals add column if not exists last_checked_at timestamptz;
+alter table signals add column if not exists exit_price double precision;
+alter table signals add column if not exists fee_pct double precision;
+update signals
+set closed_at = coalesce(closed_at, sl_hit_at, tp3_hit_at, updated_at)
+where status in ('SL_HIT', 'TP3_HIT', 'TP_HIT', 'CLOSED', 'SL Hit', 'TP3 Hit', 'Closed')
+  and closed_at is null;
 create table if not exists signal_events (
   id text primary key,
   signal_id text not null,
@@ -104,6 +118,26 @@ create table if not exists signal_history (
   created_at timestamptz not null,
   updated_at timestamptz not null default now()
 );
+create table if not exists tracker_logs (
+  id text primary key,
+  cycle_id text,
+  signal_id text,
+  event_type text not null,
+  checked_price double precision,
+  old_status text,
+  new_status text,
+  leveraged_pnl double precision,
+  message text,
+  details jsonb,
+  created_at timestamptz not null default now()
+);
+create table if not exists db_backups (
+  id text primary key,
+  created_at timestamptz not null default now(),
+  day_key text not null,
+  path text,
+  payload jsonb not null
+);
 `;
 
 function databaseUrl() {
@@ -119,6 +153,8 @@ function buildingNow() {
 }
 
 function localDataDir(): string | undefined {
+  const override = process.env.UMAIR_FX_PGLITE_DIR?.trim();
+  if (override) return override;
   if (process.env.VERCEL) return "/tmp/.pglite";
   if (process.env.NODE_ENV === "production") return undefined;
   return ".pglite";

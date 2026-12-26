@@ -63,6 +63,19 @@ export function formatTime(iso: string): string {
   })} UTC`;
 }
 
+export function tradeCloseLabel(signal: {
+  status?: string | null;
+  closedAt?: string | null;
+  slHitAt?: string | null;
+  tp3HitAt?: string | null;
+}) {
+  const at = signal.closedAt || signal.slHitAt || signal.tp3HitAt;
+  if (at) return `Closed: ${formatTime(at)}`;
+  const status = String(signal.status || "ACTIVE");
+  if (["SL_HIT", "TP3_HIT", "TP_HIT", "CLOSED", "SL Hit", "TP3 Hit", "Closed"].includes(status)) return "Closed";
+  return "Live / Open";
+}
+
 export function signedClass(value: number): string {
   if (value > 0) return "up";
   if (value < 0) return "down";
@@ -90,6 +103,9 @@ export function copySignalText(signal: {
   leverageMax: number;
   timestamp: string;
   priceScale: number;
+  grade?: string;
+  shareUrl?: string;
+  leverage?: number;
 }): string {
   const p = (n: number) => formatPrice(n, signal.priceScale);
   return [
@@ -100,8 +116,12 @@ export function copySignalText(signal: {
     `TP2: ${p(signal.tp2)}  (${formatPct(signal.tp2Pct / 100)})`,
     `TP3: ${p(signal.tp3)}  (${formatPct(signal.tp3Pct / 100)})`,
     `SL:  ${p(signal.sl)}  (${formatPct(-Math.abs(signal.slPct) / 100)})`,
-    `R:R ${signal.rr.toFixed(2)}   Confidence ${signal.confidence}%   Leverage ${signal.leverageMin}–${signal.leverageMax}x`,
+    `R:R ${signal.rr.toFixed(2)}   Confidence ${signal.confidence}%   Leverage ${signal.leverage ?? 20}x`,
+    signal.grade ? `Grade: ${signal.grade}` : "",
     `Time: ${signal.timestamp}`,
+    signal.shareUrl ? `Open UMAIR_FX: ${signal.shareUrl}` : "",
     `Informational technical analysis only. Not financial advice.`,
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

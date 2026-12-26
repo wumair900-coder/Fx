@@ -1,12 +1,17 @@
-import type { Candle, Direction, SignalStatus } from "./types";
+import { DEFAULT_FEE_PCT } from "../config/trading";
+import { netLeveragedPnlPct, rawMovePct } from "./leverage";
+import type { Candle, Direction, SignalStatus, Timeframe } from "./types";
 
-export const OPEN_STATUSES: SignalStatus[] = ["ACTIVE", "TP1_HIT", "TP2_HIT"];
+export const OPEN_STATUSES: SignalStatus[] = ["ACTIVE", "OPEN", "TP1_HIT", "TP2_HIT"];
 
 export type HitSnapshot = {
   status: SignalStatus;
   currentPrice: number;
   hitPrice: number | null;
+  closePrice: number | null;
+  closedAt: string | null;
   pnlPercent: number;
+  leveragedPnlPct: number;
   tp1HitAt: string | null;
   tp2HitAt: string | null;
   tp3HitAt: string | null;
@@ -16,16 +21,17 @@ export type HitSnapshot = {
     status: SignalStatus;
     hitPrice: number;
     pnlPercent: number;
+    leveragedPnlPct: number;
     at: string;
   }>;
 };
 
 export function canonicalStatus(status: string | null | undefined): SignalStatus {
   const value = (status || "ACTIVE").trim();
-  if (value === "Active" || value === "ACTIVE") return "ACTIVE";
+  if (value === "Active" || value === "ACTIVE" || value === "OPEN" || value === "Open") return "ACTIVE";
   if (value === "TP1 Hit" || value === "TP1_HIT") return "TP1_HIT";
   if (value === "TP2 Hit" || value === "TP2_HIT") return "TP2_HIT";
-  if (value === "TP3 Hit" || value === "TP3_HIT") return "TP3_HIT";
+  if (value === "TP3 Hit" || value === "TP3_HIT" || value === "TP_HIT" || value === "TP Hit") return "TP3_HIT";
   if (value === "SL Hit" || value === "SL_HIT") return "SL_HIT";
   if (value === "Closed" || value === "CLOSED") return "CLOSED";
   return "ACTIVE";
@@ -33,22 +39,23 @@ export function canonicalStatus(status: string | null | undefined): SignalStatus
 
 export function statusLabel(status: string | null | undefined) {
   const canonical = canonicalStatus(status);
-  if (canonical === "ACTIVE") return "ACTIVE";
-  if (canonical === "TP1_HIT") return "TP1 HIT";
-  if (canonical === "TP2_HIT") return "TP2 HIT";
-  if (canonical === "TP3_HIT") return "TP3 HIT";
-  if (canonical === "SL_HIT") return "SL HIT";
-  return "CLOSED";
+  if (canonical === "ACTIVE") return "Open";
+  if (canonical === "TP1_HIT" || canonical === "TP2_HIT" || canonical === "TP3_HIT" || canonical === "TP_HIT") return "TP Hit";
+  if (canonical === "SL_HIT") return "SL Hit";
+  return "Closed";
 }
 
 export function isOpenStatus(status: string | null | undefined) {
   return OPEN_STATUSES.includes(canonicalStatus(status));
 }
 
+export function isTpStatus(status: string | null | undefined) {
+  const canonical = canonicalStatus(status);
+  return canonical === "TP1_HIT" || canonical === "TP2_HIT" || canonical === "TP3_HIT" || canonical === "TP_HIT";
+}
+
 export function pnlPercent(direction: Direction, entry: number, price: number) {
-  if (!entry) return 0;
-  const raw = direction === "LONG" ? ((price - entry) / entry) * 100 : ((entry - price) / entry) * 100;
-  return Number(raw.toFixed(4));
+  return Number(rawMovePct(direction, entry, price).toFixed(4));
 }
 
 function isoFromUnix(seconds: number) {
@@ -63,6 +70,10 @@ export function evaluateHits(input: {
   tp2: number;
   tp3: number;
   createdAt: string;
+  timeframe?: Timeframe;
+  leverage?: number;
+  feePct?: number;
+  lastCheckedAt?: string | null;
   status?: string | null;
   tp1HitAt?: string | null;
   tp2HitAt?: string | null;
@@ -74,22 +85,23 @@ export function evaluateHits(input: {
 }): HitSnapshot {
   const direction = input.direction;
   const long = direction === "LONG";
+  const leverage = input.leverage;
+  const feePct = input.feePct ?? DEFAULT_FEE_PCT;
   let status = canonicalStatus(input.status);
   let tp1HitAt = input.tp1HitAt ?? null;
   let tp2HitAt = input.tp2HitAt ?? null;
   let tp3HitAt = input.tp3HitAt ?? null;
   let slHitAt = input.slHitAt ?? null;
   let hitPrice: number | null = null;
+  let closedAt: string | null = null;
   const events: HitSnapshot["events"] = [];
   const created = Math.floor(new Date(input.createdAt).getTime() / 1000);
+  const candleSeconds = 60;
+  const since = Math.floor(new Date(input.lastCheckedAt || input.createdAt).getTime() / 1000);
   const livePrices = [input.lastPrice, input.markPrice].filter((n): n is number => Number.isFinite(n) && (n as number) > 0);
   const currentPrice = livePrices[0] ?? input.entry;
 
-  const record = (
-    eventType: HitSnapshot["events"][number]["eventType"],
-    price: number,
-    at: string,
-  ) => {
+  const record = (eventType: HitSnapshot["events"][number]["eventType"], price: number, at: string) => {
     if (eventType === "TP1_HIT" && tp1HitAt) return;
     if (eventType === "TP2_HIT" && tp2HitAt) return;
     if (eventType === "TP3_HIT" && tp3HitAt) return;
@@ -107,11 +119,13 @@ export function evaluateHits(input: {
     if (eventType === "SL_HIT") slHitAt = at;
     status = eventType;
     hitPrice = price;
+    if (eventType === "SL_HIT" || eventType === "TP3_HIT") closedAt = at;
     events.push({
       eventType,
       status: eventType,
       hitPrice: price,
       pnlPercent: pnlPercent(direction, input.entry, price),
+      leveragedPnlPct: netLeveragedPnlPct(direction, input.entry, price, leverage, feePct),
       at,
     });
   };
@@ -122,7 +136,7 @@ export function evaluateHits(input: {
     const tp1Hit = long ? high >= input.tp1 : low <= input.tp1;
     const tp2Hit = long ? high >= input.tp2 : low <= input.tp2;
     const tp3Hit = long ? high >= input.tp3 : low <= input.tp3;
-    if (slHit && !tp3HitAt) {
+    if (slHit && (tp1Hit || tp2Hit || tp3Hit || !tp3HitAt)) {
       record("SL_HIT", input.sl, at);
       return;
     }
@@ -132,10 +146,10 @@ export function evaluateHits(input: {
   };
 
   const relevant = input.candles
-    .filter((c) => c.time >= created - 60)
+    .filter((candle) => candle.time + candleSeconds > Math.min(created, since) && candle.time + candleSeconds > created)
     .sort((a, b) => a.time - b.time);
   for (const candle of relevant) {
-    consider(candle.high, candle.low, isoFromUnix(candle.time));
+    consider(candle.high, candle.low, isoFromUnix(Math.max(candle.time, created)));
     if (status === "TP3_HIT" || status === "SL_HIT") break;
   }
 
@@ -145,12 +159,17 @@ export function evaluateHits(input: {
     consider(high, low, new Date().toISOString());
   }
 
+  const closed = status === "TP3_HIT" || status === "SL_HIT";
   const mark = hitPrice ?? currentPrice;
+  const priceForPnl = closed ? mark : currentPrice;
   return {
     status,
     currentPrice,
     hitPrice,
-    pnlPercent: pnlPercent(direction, input.entry, status === "ACTIVE" || status === "TP1_HIT" || status === "TP2_HIT" ? currentPrice : mark),
+    closePrice: closed ? mark : null,
+    closedAt: closed ? closedAt ?? new Date().toISOString() : null,
+    pnlPercent: pnlPercent(direction, input.entry, priceForPnl),
+    leveragedPnlPct: netLeveragedPnlPct(direction, input.entry, priceForPnl, leverage, feePct),
     tp1HitAt,
     tp2HitAt,
     tp3HitAt,

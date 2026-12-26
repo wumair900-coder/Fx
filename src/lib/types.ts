@@ -1,7 +1,7 @@
 export type Timeframe = "5m" | "15m" | "1h" | "4h" | "1d";
 export type Direction = "LONG" | "SHORT";
 export type DataSource = "live" | "cached" | "fallback";
-export type SignalStatus = "ACTIVE" | "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "SL_HIT" | "CLOSED";
+export type SignalStatus = "ACTIVE" | "OPEN" | "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "TP_HIT" | "SL_HIT" | "CLOSED";
 export type SignalGrade = "A+" | "A" | "B+";
 
 export const TIMEFRAMES: Timeframe[] = ["5m", "15m", "1h", "4h", "1d"];
@@ -110,6 +110,17 @@ export type Signal = {
   confidence: number;
   leverageMin: number;
   leverageMax: number;
+  leverage?: number;
+  liquidationPrice?: number;
+  slBeyondLiquidation?: boolean;
+  closePrice?: number | null;
+  exitPrice?: number | null;
+  closedAt?: string | null;
+  leveragedPnlPct?: number;
+  feePct?: number;
+  candleTime?: number;
+  lastCheckedAt?: string | null;
+  result?: "WIN" | "LOSS" | null;
   reasons: string[];
   indicators: {
     ema9: number;
@@ -173,6 +184,7 @@ export type HistorySummary = {
   hitRate: number;
   winRate: number;
   cumulativePnl: number;
+  cumulativeLeveragedPnl: number;
 };
 
 export type SourceMeta = {

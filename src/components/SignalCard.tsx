@@ -3,8 +3,10 @@
 import { useState } from "react";
 import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
-import { copySignalText, formatChangePct, formatCompact, formatPct, formatPrice, formatTime } from "@/lib/format";
+import { copySignalText, formatChangePct, formatCompact, formatPct, formatPrice, formatTime, tradeCloseLabel } from "@/lib/format";
+import { copyText, getShareUrl } from "@/lib/share";
 import { statusLabel } from "@/lib/hits";
+import { formatLeveragedPnl } from "@/lib/leverage";
 import type { Signal, Timeframe } from "@/lib/types";
 
 function progressPct(signal: Signal, price: number) {
@@ -32,15 +34,39 @@ export default function SignalCard({
   const [open, setOpen] = useState(defaultOpen);
   const [tf, setTf] = useState<Timeframe>(signal.timeframe);
   const [copied, setCopied] = useState(false);
+  const [shared, setShared] = useState(false);
   const price = signal.currentPrice ?? signal.lastPrice;
-  const pnl = signal.pnlPercent ?? 0;
+  const pnl = signal.leveragedPnlPct ?? (signal.pnlPercent ?? 0) * (signal.leverage ?? 20);
   const status = statusLabel(signal.status);
   const marker = progressPct(signal, price);
+  const leverage = signal.leverage ?? 20;
+
+  function signalShareText() {
+    return copySignalText({ ...signal, shareUrl: getShareUrl() });
+  }
 
   async function copy() {
-    await navigator.clipboard.writeText(copySignalText(signal));
+    const ok = await copyText(signalShareText());
+    if (!ok) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
+  }
+
+  async function shareSignal() {
+    const text = signalShareText();
+    const url = getShareUrl();
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `${signal.symbol} ${signal.direction}`, text, url });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
+    const ok = await copyText(text);
+    if (!ok) return;
+    setShared(true);
+    setTimeout(() => setShared(false), 1400);
   }
 
   return (
@@ -68,18 +94,23 @@ export default function SignalCard({
             {signal.confidence}% confluence
           </div>
           <div className={`pnl-badge ${pnl >= 0 ? "up" : "down"}`}>
-            {pnl >= 0 ? "+" : ""}
-            {pnl.toFixed(2)}% {status === "ACTIVE" ? "unrealized" : "PnL"}
+            {formatLeveragedPnl(pnl)} {status === "Open" ? "unrealized" : "leveraged PnL"}
           </div>
         </div>
       </div>
       <div className="status-row">
         <span className={`status-badge status-${(signal.status || "ACTIVE").toLowerCase()}`}>{status}</span>
+        <span className="hit-time">Opened: {formatTime(signal.createdAt || signal.timestamp)}</span>
+        <span className="hit-time">{tradeCloseLabel(signal)}</span>
+        {signal.closePrice ? <span className="hit-time">Close {formatPrice(signal.closePrice, signal.priceScale)}</span> : null}
         {signal.tp1HitAt ? <span className="hit-time">TP1 {formatTime(signal.tp1HitAt)}</span> : null}
         {signal.tp2HitAt ? <span className="hit-time">TP2 {formatTime(signal.tp2HitAt)}</span> : null}
         {signal.tp3HitAt ? <span className="hit-time">TP3 {formatTime(signal.tp3HitAt)}</span> : null}
         {signal.slHitAt ? <span className="hit-time">SL {formatTime(signal.slHitAt)}</span> : null}
       </div>
+      {signal.slBeyondLiquidation ? (
+        <div className="liq-warning">SL is beyond the estimated {leverage}x liquidation price. This stop may not fill before liquidation.</div>
+      ) : null}
       <div className="progress-wrap">
         <div className="progress-track">
           <i className="progress-fill" style={{ width: `${marker}%` }} />
@@ -132,6 +163,14 @@ export default function SignalCard({
             {formatPrice(signal.tp3, signal.priceScale)} · {signal.rr.toFixed(2)}
           </strong>
         </div>
+        <div className="level">
+          <span>Leverage</span>
+          <strong className="num">{leverage}x</strong>
+        </div>
+        <div className="level">
+          <span>Liquidation</span>
+          <strong className="num">{signal.liquidationPrice ? formatPrice(signal.liquidationPrice, signal.priceScale) : "—"}</strong>
+        </div>
       </div>
       <div className="confluence-box">
         <strong>Setup Confluence / Why This Signal</strong>
@@ -155,11 +194,14 @@ export default function SignalCard({
       ) : null}
       <div className="card-actions">
         <span className="num" style={{ color: "var(--muted)", fontSize: 11 }}>
-          Lev {signal.leverageMin}–{signal.leverageMax}x · {formatTime(signal.timestamp)}
+          {leverage}x · Opened: {formatTime(signal.createdAt || signal.timestamp)} · {tradeCloseLabel(signal)}
         </span>
         <div className="controls">
           <button className="btn" type="button" onClick={() => setOpen((v) => !v)}>
             {open ? "Hide chart" : "Chart"}
+          </button>
+          <button className="btn" type="button" onClick={() => shareSignal()}>
+            {shared ? "Copied!" : "Share"}
           </button>
           <button className="btn primary" type="button" onClick={copy}>
             {copied ? "Copied" : "Copy Signal"}

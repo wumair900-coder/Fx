@@ -1,3 +1,4 @@
+import { DEFAULT_LEVERAGE } from "../config/trading";
 import { atr, crossedDown, crossedUp, ema, lastFinite, macd, rsi, sma } from "./indicators";
 import type { Candle, ContractDetail, DataSource, Direction, Signal, SignalGrade, Ticker, Timeframe } from "./types";
 import { TIMEFRAME_SECONDS } from "./types";
@@ -307,6 +308,7 @@ export function analyzeCandles(input: {
     confidence: confluence,
     grade,
     confluence,
+    leverage: DEFAULT_LEVERAGE,
     leverageMin: lev.min,
     leverageMax: lev.max,
     reasons,
@@ -327,6 +329,7 @@ export function analyzeCandles(input: {
     change24h: input.ticker.riseFallRate,
     priceScale: scale,
     timestamp: new Date().toISOString(),
+    candleTime: closed[i].time,
     source: input.source,
     status: "ACTIVE",
     pnlPercent: 0,
