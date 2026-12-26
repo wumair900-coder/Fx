@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
 import InstallAppButton from "./InstallAppButton";
@@ -23,7 +23,26 @@ type HistoryFilter = "all" | "active" | "tp" | "sl" | "LONG" | "SHORT";
 
 type HistorySignal = Signal & { status: string; createdAt: string };
 
-const REFRESH_SECONDS = 60;
+const REFRESH_SECONDS = 30;
+const AUTO_REFRESH_KEY = "umair_fx_auto_refresh_v2";
+const AUTO_REFRESH_EVENT = "umair-fx-auto-refresh";
+
+function readAutoRefresh() {
+  try {
+    return window.localStorage.getItem(AUTO_REFRESH_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function subscribeAutoRefresh(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(AUTO_REFRESH_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(AUTO_REFRESH_EVENT, onStoreChange);
+  };
+}
 
 async function readJson<T>(res: Response): Promise<T> {
   const text = await res.text();
@@ -67,6 +86,8 @@ export default function Terminal({
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
   const [countdown, setCountdown] = useState(REFRESH_SECONDS);
+  const autoRefresh = useSyncExternalStore(subscribeAutoRefresh, readAutoRefresh, () => true);
+  const autoRefreshInFlight = useRef(false);
   const [session, setSession] = useState<{ verified: boolean; name: string; email: string } | null>(null);
   const [query, setQuery] = useState("");
   const [onlyNew, setOnlyNew] = useState(false);
@@ -97,8 +118,8 @@ export default function Terminal({
   }, [scope]);
 
   const loadSignals = useCallback(
-    async (refresh = false) => {
-      setScanning(true);
+    async (refresh = false, silent = false) => {
+      if (!silent) setScanning(true);
       try {
         const res = await fetch(`/api/signals/daily?tf=${tf}${refresh ? "&refresh=1" : ""}`, { cache: "no-store" });
         const json = await readJson<{
@@ -110,22 +131,31 @@ export default function Terminal({
         const nextSignals = json.signals || [];
         if (!res.ok || !nextSignals.length) {
           if (signalsRef.current.length) {
-            setError(json.error || "Live refresh failed; showing the last available signals");
+            if (!silent) setError(json.error || "Live refresh failed; showing the last available signals");
             return;
           }
           throw new Error(json.error || "Signal scan failed");
         }
-        signalsRef.current = nextSignals;
-        setSignals(nextSignals);
+        const mergedSignals = nextSignals.map((signal) => {
+          const previous = signalsRef.current.find((item) => item.id === signal.id);
+          return previous?.candles?.length && !signal.candles?.length ? { ...signal, candles: previous.candles } : signal;
+        });
+        signalsRef.current = mergedSignals;
+        setSignals(mergedSignals);
         if (json.overview) {
-          overviewRef.current = json.overview;
-          setOverview(json.overview);
+          const current = overviewRef.current;
+          const nextOverview =
+            current && current.lastUpdated > json.overview.lastUpdated
+              ? { ...json.overview, lastUpdated: current.lastUpdated }
+              : json.overview;
+          overviewRef.current = nextOverview;
+          setOverview(nextOverview);
         }
         if (json.meta) setMeta(json.meta);
-        mergeVault(nextSignals);
-        setError(null);
+        mergeVault(mergedSignals);
+        if (!silent) setError(null);
       } finally {
-        setScanning(false);
+        if (!silent) setScanning(false);
       }
     },
     [tf],
@@ -181,8 +211,8 @@ export default function Terminal({
     setSummary(json.summary ?? summarizeVault(merged));
   }, []);
 
-  const checkLiveHits = useCallback(async () => {
-    setCheckingHits(true);
+  const checkLiveHits = useCallback(async (silent = false) => {
+    if (!silent) setCheckingHits(true);
     try {
       const res = await fetch("/api/signals/check-hits", { cache: "no-store" });
       const json = await readJson<{ error?: string; signals?: HistorySignal[]; summary?: HistorySummary }>(res);
@@ -210,7 +240,7 @@ export default function Terminal({
         }),
       );
     } finally {
-      setCheckingHits(false);
+      if (!silent) setCheckingHits(false);
     }
   }, []);
 
@@ -285,28 +315,38 @@ export default function Terminal({
   }, [view, loadListings]);
 
   useEffect(() => {
+    if (!autoRefresh) return;
     const tick = setInterval(() => {
       setCountdown((value) => {
         if (value <= 1) {
-          loadMarket().catch(() => undefined);
-          if (view === "signals") loadSignals(false).catch(() => undefined);
-          if (view === "listings") loadListings().catch(() => undefined);
-          if (view === "history") loadHistory().catch(() => undefined);
-          if (selected) analyzePair(selected.symbol, chartTf).catch(() => undefined);
+          if (!autoRefreshInFlight.current) {
+            autoRefreshInFlight.current = true;
+            const jobs: Promise<unknown>[] = [loadMarket().catch(() => undefined), checkLiveHits(true).catch(() => undefined)];
+            if (view === "signals" || view === "charts") jobs.push(loadSignals(false, true).catch(() => undefined));
+            if (view === "listings") jobs.push(loadListings().catch(() => undefined));
+            if (view === "history") jobs.push(loadHistory().catch(() => undefined));
+            void Promise.allSettled(jobs).finally(() => {
+              autoRefreshInFlight.current = false;
+            });
+          }
           return REFRESH_SECONDS;
         }
         return value - 1;
       });
     }, 1000);
     return () => clearInterval(tick);
-  }, [view, loadMarket, loadSignals, loadListings, loadHistory, selected, chartTf, analyzePair]);
+  }, [autoRefresh, view, loadMarket, loadSignals, loadListings, loadHistory, checkLiveHits]);
 
-  useEffect(() => {
-    const timer = setInterval(() => {
-      checkLiveHits().catch(() => undefined);
-    }, 30_000);
-    return () => clearInterval(timer);
-  }, [checkLiveHits]);
+  function toggleAutoRefresh() {
+    const next = !autoRefresh;
+    try {
+      window.localStorage.setItem(AUTO_REFRESH_KEY, next ? "1" : "0");
+    } catch {
+      // Ignore storage failures; the default remains on for this visit.
+    }
+    window.dispatchEvent(new Event(AUTO_REFRESH_EVENT));
+    if (next) setCountdown(REFRESH_SECONDS);
+  }
 
   const filteredHistory = useMemo(() => {
     const q = historyQuery.trim().toUpperCase();
@@ -364,7 +404,16 @@ export default function Terminal({
             <i className="dot" />
             {sourceLabel}
           </span>
-          <span className="pill num">Refresh {countdown}s</span>
+          <button
+            className={`pill auto-refresh ${autoRefresh ? "live" : ""}`}
+            type="button"
+            onClick={toggleAutoRefresh}
+            aria-pressed={autoRefresh}
+            title={autoRefresh ? "Auto 30s Refresh is on" : "Auto 30s Refresh is off"}
+          >
+            <i className="dot" />
+            {autoRefresh ? `Auto 30s Refresh ON · ${countdown}s` : "Auto 30s Refresh OFF"}
+          </button>
           <span className="pill">
             {session?.verified ? session.name || session.email || "Signed in" : "Sign-in via Grok Bot"}
           </span>

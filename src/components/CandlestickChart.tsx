@@ -75,6 +75,7 @@ export default function CandlestickChart({
   const linesRef = useRef<IPriceLine[]>([]);
   const seededCandles = sanitizeCandles(initialCandles);
   const candlesRef = useRef<Candle[]>(seededCandles);
+  const signalRef = useRef(signal);
   const [status, setStatus] = useState(seededCandles.length ? `${seededCandles.length} candles` : "Loading chart…");
   const [source, setSource] = useState(seededCandles.length ? "Live MEXC" : "—");
   const [livePrice, setLivePrice] = useState(signal?.currentPrice ?? signal?.lastPrice ?? seededCandles.at(-1)?.close ?? 0);
@@ -92,7 +93,7 @@ export default function CandlestickChart({
       });
     };
     try {
-      const precision = chartPrecision(signal, candlesRef.current);
+      const precision = chartPrecision(signalRef.current, candlesRef.current);
       chart = createChart(host, {
         width: Math.max(host.clientWidth, 280),
         height,
@@ -154,7 +155,7 @@ export default function CandlestickChart({
       candleRef.current = null;
       volumeRef.current = null;
     }
-  }, [height, interactive, signal, symbol]);
+  }, [height, interactive, symbol]);
 
   useEffect(() => {
     let cancelled = false;
@@ -181,7 +182,7 @@ export default function CandlestickChart({
       );
       chartRef.current?.timeScale().fitContent();
       const last = candles[candles.length - 1];
-      setLivePrice(signal?.currentPrice ?? signal?.lastPrice ?? last.close);
+      setLivePrice(signalRef.current?.currentPrice ?? signalRef.current?.lastPrice ?? last.close);
       setSource(nextSource);
       setStatus(`${candles.length} candles`);
       setFailed(false);
@@ -234,7 +235,7 @@ export default function CandlestickChart({
       clearTimeout(seed);
       clearInterval(timer);
     };
-  }, [symbol, timeframe, initialCandles, signal?.currentPrice, signal?.lastPrice]);
+  }, [symbol, timeframe]);
 
   useEffect(() => {
     const series = candleRef.current;
@@ -247,7 +248,9 @@ export default function CandlestickChart({
       signal ? { price: signal.tp2, color: "#3ddc97", title: "TP2" } : null,
       signal ? { price: signal.tp3, color: "#7dffc3", title: "TP3" } : null,
       signal ? { price: signal.sl, color: "#f6465d", title: "SL" } : null,
-      livePrice > 0 ? { price: livePrice, color: "#3d8bfd", title: "Live" } : null,
+      (signal?.currentPrice ?? signal?.lastPrice ?? livePrice) > 0
+        ? { price: signal?.currentPrice ?? signal?.lastPrice ?? livePrice, color: "#3d8bfd", title: "Live" }
+        : null,
     ].filter((item): item is { price: number; color: string; title: string } => Boolean(item && Number.isFinite(item.price)));
     linesRef.current = specs.map((spec) =>
       series.createPriceLine({
@@ -260,6 +263,11 @@ export default function CandlestickChart({
       }),
     );
   }, [signal, symbol, timeframe, livePrice, status]);
+
+
+  useEffect(() => {
+    signalRef.current = signal;
+  }, [signal]);
 
   return (
     <div className={interactive ? "chart-interactive" : "chart-passive"}>

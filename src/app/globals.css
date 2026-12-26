@@ -171,6 +171,11 @@ select {
   background: var(--long-dim);
 }
 
+button.pill.auto-refresh {
+  cursor: pointer;
+  font: inherit;
+}
+
 .pill.cached {
   color: var(--gold);
   border-color: rgba(240, 185, 11, 0.35);
