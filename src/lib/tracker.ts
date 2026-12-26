@@ -56,8 +56,13 @@ async function liveFeed(): Promise<PriceFeed> {
         return klines.data;
       } catch (error) {
         console.error(`1m candle load failed for ${symbol}, retrying`, error);
-        const klines = await getMinuteKlines(symbol, sinceSec);
-        return klines.data;
+        try {
+          const klines = await getMinuteKlines(symbol, sinceSec);
+          return klines.data;
+        } catch (retryError) {
+          console.error(`1m candle load failed again for ${symbol}; checking live price only`, retryError);
+          return [];
+        }
       }
     },
   };

@@ -226,10 +226,10 @@ export default function Terminal({
       signals?: HistorySignal[];
       summary?: HistorySummary;
     }>(res);
-    if (!res.ok) throw new Error(json.error || "History unavailable");
-    setHistory((json.signals || []) as HistorySignal[]);
-    if (!json.summary) throw new Error("History response did not include database counters");
+    if (!json.signals || !json.summary) throw new Error(json.error || "History unavailable");
+    setHistory(json.signals as HistorySignal[]);
     setSummary(json.summary);
+    if (json.error) setError(json.error);
   }, [feePct]);
 
   const checkLiveHits = useCallback(async (silent = false) => {
@@ -243,7 +243,15 @@ export default function Terminal({
       setSummary(json.summary);
       setSignals((prev) =>
         prev.map((signal) => {
-          const saved = (json.signals || []).find((item) => item.id === signal.id);
+          const rows = json.signals || [];
+          const openMatch = rows.find(
+            (item) =>
+              item.symbol === signal.symbol &&
+              item.direction === signal.direction &&
+              item.timeframe === signal.timeframe &&
+              ["ACTIVE", "OPEN", "TP1_HIT", "TP2_HIT"].includes(String(item.status || "ACTIVE")),
+          );
+          const saved = openMatch ?? rows.find((item) => item.id === signal.id);
           return saved
             ? {
                 ...signal,
@@ -862,6 +870,8 @@ export default function Terminal({
                       <th>Side</th>
                       <th>Status</th>
                       <th>Result</th>
+                      <th>Closed</th>
+                      <th>Lev PnL</th>
                       <th>Entry</th>
                       <th>SL</th>
                       <th>TP1</th>
@@ -870,8 +880,6 @@ export default function Terminal({
                       <th>Hit price</th>
                       <th>Lev</th>
                       <th>Liq</th>
-                      <th>Lev PnL</th>
-                      <th>Closed</th>
                       <th>Grade</th>
                     </tr>
                   </thead>
@@ -895,6 +903,10 @@ export default function Terminal({
                             "—"
                           )}
                         </td>
+                        <td className="num">{item.closedAt ? formatTime(item.closedAt) : "—"}</td>
+                        <td className={`num ${(item.leveragedPnlPct ?? 0) >= 0 ? "up" : "down"}`}>
+                          {formatLeveragedPnl(item.leveragedPnlPct ?? (item.pnlPercent ?? 0) * (item.leverage ?? 20))}
+                        </td>
                         <td className="num">{formatPrice(item.entry, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.sl, item.priceScale)}</td>
                         <td className="num">{formatPrice(item.tp1, item.priceScale)}</td>
@@ -906,10 +918,6 @@ export default function Terminal({
                           {item.liquidationPrice ? formatPrice(item.liquidationPrice, item.priceScale) : "—"}
                           {item.slBeyondLiquidation ? <div className="liq-warning">SL beyond LIQ</div> : null}
                         </td>
-                        <td className={`num ${(item.leveragedPnlPct ?? 0) >= 0 ? "up" : "down"}`}>
-                          {formatLeveragedPnl(item.leveragedPnlPct ?? (item.pnlPercent ?? 0) * (item.leverage ?? 20))}
-                        </td>
-                        <td className="num">{item.closedAt ? formatTime(item.closedAt) : "—"}</td>
                         <td>{item.grade ?? "—"}</td>
                       </tr>
                     ))}
@@ -924,7 +932,9 @@ export default function Terminal({
                       <span className={`dir ${item.direction}`}>{item.direction}</span>
                     </div>
                     <div className="num" style={{ color: "var(--muted)", marginTop: 6, fontSize: 12 }}>
-                      {item.result ? `${item.result} · ` : ""}
+                      {item.result ? (
+                        <span className={`status-badge ${item.result === "WIN" ? "status-tp3_hit" : "status-sl_hit"}`}>{item.result}</span>
+                      ) : null}{" "}
                       {statusLabel(item.status)} · {item.timeframe} · {item.leverage ?? 20}x · Entry {formatPrice(item.entry, item.priceScale)} · SL{" "}
                       {formatPrice(item.sl, item.priceScale)} · TP1 {formatPrice(item.tp1, item.priceScale)} · Liq{" "}
                       {item.liquidationPrice ? formatPrice(item.liquidationPrice, item.priceScale) : "—"} · Lev PnL{" "}

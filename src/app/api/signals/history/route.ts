@@ -8,8 +8,17 @@ export async function GET(request: Request) {
   ensureTracker();
   try {
     const fee = resolveFeePct(new URL(request.url).searchParams.get("fee"));
-    await runMonitorCycle();
+    let monitorError: string | null = null;
+    try {
+      await runMonitorCycle();
+    } catch (error) {
+      monitorError = error instanceof Error ? error.message : "Monitor cycle failed";
+      console.error("History monitor cycle failed", error);
+    }
     const history = await listHistory(fee);
+    if (monitorError) {
+      return Response.json({ ...history, feePct: fee, error: monitorError });
+    }
     return Response.json({ ...history, feePct: fee });
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error;

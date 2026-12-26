@@ -40,7 +40,9 @@ export function canonicalStatus(status: string | null | undefined): SignalStatus
 export function statusLabel(status: string | null | undefined) {
   const canonical = canonicalStatus(status);
   if (canonical === "ACTIVE") return "Open";
-  if (canonical === "TP1_HIT" || canonical === "TP2_HIT" || canonical === "TP3_HIT" || canonical === "TP_HIT") return "TP Hit";
+  if (canonical === "TP1_HIT") return "TP1 Hit";
+  if (canonical === "TP2_HIT") return "TP2 Hit";
+  if (canonical === "TP3_HIT" || canonical === "TP_HIT") return "TP Hit";
   if (canonical === "SL_HIT") return "SL Hit";
   return "Closed";
 }

@@ -112,8 +112,18 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
   const priceForPnl = closePrice ?? current;
   const fee = resolveFeePct(feePct);
   const closed = status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED";
-  const result = status === "SL_HIT" ? "LOSS" : status === "TP1_HIT" || status === "TP2_HIT" || status === "TP3_HIT" ? "WIN" : null;
   const closedAt = iso(row.closed_at) || iso(row.sl_hit_at) || iso(row.tp3_hit_at) || (closed ? iso(row.updated_at) : null);
+  const leveraged = netLeveragedPnlPct(row.direction, entry, priceForPnl, leverage, fee);
+  const result =
+    status === "SL_HIT"
+      ? "LOSS"
+      : status === "TP1_HIT" || status === "TP2_HIT" || status === "TP3_HIT"
+        ? "WIN"
+        : status === "CLOSED"
+          ? leveraged >= 0
+            ? "WIN"
+            : "LOSS"
+          : null;
   return {
     id: row.id,
     symbol: row.symbol,
@@ -165,7 +175,7 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
     exitPrice: closePrice,
     closedAt,
     pnlPercent: row.pnl_percent == null ? pnlPercent(row.direction, entry, priceForPnl) : Number(row.pnl_percent),
-    leveragedPnlPct: netLeveragedPnlPct(row.direction, entry, priceForPnl, leverage, fee),
+    leveragedPnlPct: leveraged,
     feePct: fee,
     candleTime: row.candle_time == null ? undefined : Number(row.candle_time),
     lastCheckedAt: iso(row.last_checked_at),
@@ -681,9 +691,14 @@ export async function enrichDailySignals(signals: Signal[]) {
   await persistSignals(signals, "daily");
   const saved = await loadSignalsByDay();
   const byId = new Map(saved.map((row) => [row.id, row]));
-  const byKey = new Map(saved.map((row) => [`${row.symbol}:${row.direction}:${row.timeframe}`, row]));
+  const openByKey = new Map(
+    saved
+      .filter((row) => isOpenStatus(row.status))
+      .map((row) => [`${row.symbol}:${row.direction}:${row.timeframe}`, row]),
+  );
   return signals.map((signal) => {
-    const persisted = byId.get(signal.id) ?? byKey.get(`${signal.symbol}:${signal.direction}:${signal.timeframe}`);
+    const key = `${signal.symbol}:${signal.direction}:${signal.timeframe}`;
+    const persisted = openByKey.get(key) ?? byId.get(signal.id);
     return persisted ? overlayPersistedSignal(signal, persisted) : decorateSignal(signal);
   });
 }
