@@ -1,7 +1,8 @@
 export type Timeframe = "15m" | "1h" | "4h" | "1d";
 export type Direction = "LONG" | "SHORT";
 export type DataSource = "live" | "cached" | "fallback";
-export type SignalStatus = "Active" | "TP1 Hit" | "TP2 Hit" | "TP3 Hit" | "SL Hit" | "Closed";
+export type SignalStatus = "ACTIVE" | "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "SL_HIT" | "CLOSED";
+export type SignalGrade = "A+" | "A" | "B+";
 
 export const TIMEFRAMES: Timeframe[] = ["15m", "1h", "4h", "1d"];
 
@@ -126,6 +127,41 @@ export type Signal = {
   timestamp: string;
   source: DataSource;
   status?: SignalStatus;
+  grade?: SignalGrade;
+  confluence?: number;
+  currentPrice?: number;
+  hitPrice?: number | null;
+  pnlPercent?: number;
+  tp1HitAt?: string | null;
+  tp2HitAt?: string | null;
+  tp3HitAt?: string | null;
+  slHitAt?: string | null;
+  createdAt?: string;
+  origin?: string;
+};
+
+export type SignalEvent = {
+  id: string;
+  signalId: string;
+  eventType: string;
+  status: SignalStatus;
+  hitPrice: number | null;
+  pnlPercent: number | null;
+  createdAt: string;
+};
+
+export type HistorySummary = {
+  total: number;
+  active: number;
+  closed: number;
+  tpHits: number;
+  tp1Hits: number;
+  tp2Hits: number;
+  tp3Hits: number;
+  slHits: number;
+  hitRate: number;
+  winRate: number;
+  cumulativePnl: number;
 };
 
 export type SourceMeta = {

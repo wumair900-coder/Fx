@@ -8,7 +8,11 @@ type Queryable = {
   close?: () => Promise<void>;
 };
 
-const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<Queryable> };
+const cache = globalThis as unknown as {
+  dbPool?: pg.Pool;
+  dbLocal?: Promise<Queryable>;
+  schemaReady?: Promise<void>;
+};
 
 const BOOTSTRAP_SQL = `
 create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now());
@@ -35,7 +39,7 @@ create table if not exists signals (
   leverage_max integer not null,
   reasons jsonb not null,
   indicators jsonb,
-  status text not null default 'Active',
+  status text not null default 'ACTIVE',
   last_price double precision,
   source text,
   origin text not null default 'daily',
@@ -49,6 +53,57 @@ create index if not exists signals_created_at_idx on signals (created_at desc);
 create index if not exists signals_status_idx on signals (status);
 create index if not exists signals_day_key_idx on signals (day_key);
 create index if not exists signals_symbol_tf_idx on signals (symbol, timeframe);
+alter table signals add column if not exists side text;
+alter table signals add column if not exists entry_price double precision;
+alter table signals add column if not exists current_price double precision;
+alter table signals add column if not exists hit_price double precision;
+alter table signals add column if not exists pnl_percent double precision;
+alter table signals add column if not exists tp1_hit_at timestamptz;
+alter table signals add column if not exists tp2_hit_at timestamptz;
+alter table signals add column if not exists tp3_hit_at timestamptz;
+alter table signals add column if not exists sl_hit_at timestamptz;
+alter table signals add column if not exists grade text;
+alter table signals add column if not exists confluence integer;
+create table if not exists signal_events (
+  id text primary key,
+  signal_id text not null,
+  event_type text not null,
+  status text not null,
+  hit_price double precision,
+  pnl_percent double precision,
+  details jsonb,
+  created_at timestamptz not null default now()
+);
+create table if not exists signal_history (
+  id text primary key,
+  symbol text not null,
+  side text not null,
+  timeframe text not null,
+  entry_price double precision not null,
+  entry_low double precision not null,
+  entry_high double precision not null,
+  sl double precision not null,
+  tp1 double precision not null,
+  tp2 double precision not null,
+  tp3 double precision not null,
+  leverage_min integer not null,
+  leverage_max integer not null,
+  confidence integer not null,
+  rr double precision not null,
+  status text not null,
+  tp1_hit_at timestamptz,
+  tp2_hit_at timestamptz,
+  tp3_hit_at timestamptz,
+  sl_hit_at timestamptz,
+  hit_price double precision,
+  pnl_percent double precision,
+  current_price double precision,
+  grade text,
+  confluence integer,
+  payload jsonb,
+  created_at timestamptz not null,
+  updated_at timestamptz not null default now()
+);
 `;
 
 function databaseUrl() {
@@ -69,14 +124,37 @@ function localDataDir(): string | undefined {
   return ".pglite";
 }
 
+function pgQueryable(pool: pg.Pool): Queryable {
+  return {
+    query: async <T>(text: string, params?: unknown[]) => {
+      const result = await pool.query(text, params);
+      return { rows: result.rows as T[] };
+    },
+    exec: async (text) => {
+      await pool.query(text);
+    },
+  };
+}
+
 export async function sql<T = Record<string, unknown>>(
   text: string,
   params: unknown[] = [],
 ): Promise<T[]> {
+  const db = await readyDb();
+  return (await db.query<T>(text, params)).rows;
+}
+
+async function readyDb(): Promise<Queryable> {
   const url = databaseUrl();
   if (url !== "") {
     cache.dbPool ??= new pg.Pool({ connectionString: url, max: 5 });
-    return (await cache.dbPool.query(text, params)).rows as T[];
+    const db = pgQueryable(cache.dbPool);
+    cache.schemaReady ??= applyMigrations(db).catch((error: unknown) => {
+      cache.schemaReady = undefined;
+      throw error;
+    });
+    await cache.schemaReady;
+    return db;
   }
   if (publishedHost() && !buildingNow()) {
     throw new Error("DATABASE_URL is not set: declare the database in cursor-app.json and publish again");
@@ -85,7 +163,7 @@ export async function sql<T = Record<string, unknown>>(
     cache.dbLocal = undefined;
     throw error;
   });
-  return (await (await cache.dbLocal).query<T>(text, params)).rows;
+  return cache.dbLocal;
 }
 
 async function migrationFiles() {

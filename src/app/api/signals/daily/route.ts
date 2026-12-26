@@ -1,5 +1,5 @@
 import { scanDailySignals } from "@/lib/market";
-import { persistSignals } from "@/lib/store";
+import { enrichDailySignals } from "@/lib/store";
 import type { Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
@@ -21,12 +21,13 @@ export async function GET(request: Request) {
         { status: 503 },
       );
     }
+    let signals = result.signals;
     try {
-      await persistSignals(result.signals, "daily");
+      signals = await enrichDailySignals(result.signals);
     } catch {
-      // History persistence must not block live signal delivery.
+      // History persistence and hit checks must not block live signal delivery.
     }
-    return Response.json(result);
+    return Response.json({ ...result, signals });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Daily scan failed";
     return Response.json(

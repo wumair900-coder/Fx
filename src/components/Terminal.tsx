@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CandlestickChart from "./CandlestickChart";
+import InstallAppButton from "./InstallAppButton";
 import SignalCard from "./SignalCard";
 import {
   formatChangePct,
@@ -11,10 +12,13 @@ import {
   formatTime,
   signedClass,
 } from "@/lib/format";
-import type { Listing, MarketOverview, Signal, SourceMeta, Timeframe } from "@/lib/types";
+import { statusLabel } from "@/lib/hits";
+import { downloadText, historyToCsv, mergeVault, summarizeVault } from "@/lib/vault";
+import type { HistorySummary, Listing, MarketOverview, Signal, SourceMeta, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
-type View = "signals" | "listings" | "history" | "calculator";
+type View = "signals" | "charts" | "listings" | "history" | "calculator";
+type HistoryFilter = "all" | "active" | "tp" | "sl" | "LONG" | "SHORT";
 
 type HistorySignal = Signal & { status: string; createdAt: string };
 
@@ -49,14 +53,10 @@ export default function Terminal({
   const [signals, setSignals] = useState<Signal[]>(initialSignals);
   const [listings, setListings] = useState<Listing[]>([]);
   const [history, setHistory] = useState<HistorySignal[]>([]);
-  const [summary, setSummary] = useState<{
-    total: number;
-    active: number;
-    closed: number;
-    tpHits: number;
-    slHits: number;
-    hitRate: number;
-  } | null>(null);
+  const [summary, setSummary] = useState<HistorySummary | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [checkingHits, setCheckingHits] = useState(false);
   const [selected, setSelected] = useState<Signal | null>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [chartTf, setChartTf] = useState<Timeframe>("1h");
@@ -121,6 +121,7 @@ export default function Terminal({
           setOverview(json.overview);
         }
         if (json.meta) setMeta(json.meta);
+        mergeVault(nextSignals);
         setError(null);
       } finally {
         setScanning(false);
@@ -171,18 +172,45 @@ export default function Terminal({
     const json = await readJson<{
       error?: string;
       signals?: HistorySignal[];
-      summary?: {
-        total: number;
-        active: number;
-        closed: number;
-        tpHits: number;
-        slHits: number;
-        hitRate: number;
-      };
+      summary?: HistorySummary;
     }>(res);
     if (!res.ok) throw new Error(json.error || "History unavailable");
-    setHistory(json.signals || []);
-    if (json.summary) setSummary(json.summary);
+    const merged = mergeVault((json.signals || []) as HistorySignal[]);
+    setHistory(merged as HistorySignal[]);
+    setSummary(json.summary ?? summarizeVault(merged));
+  }, []);
+
+  const checkLiveHits = useCallback(async () => {
+    setCheckingHits(true);
+    try {
+      const res = await fetch("/api/signals/check-hits", { cache: "no-store" });
+      const json = await readJson<{ error?: string; signals?: HistorySignal[]; summary?: HistorySummary }>(res);
+      const merged = mergeVault((json.signals || []) as HistorySignal[]);
+      setHistory(merged as HistorySignal[]);
+      if (json.summary) setSummary(json.summary);
+      else setSummary(summarizeVault(merged));
+      setSignals((prev) =>
+        prev.map((signal) => {
+          const saved = merged.find((item) => item.id === signal.id);
+          return saved
+            ? {
+                ...signal,
+                status: saved.status,
+                currentPrice: saved.currentPrice,
+                lastPrice: saved.currentPrice ?? saved.lastPrice,
+                hitPrice: saved.hitPrice,
+                pnlPercent: saved.pnlPercent,
+                tp1HitAt: saved.tp1HitAt,
+                tp2HitAt: saved.tp2HitAt,
+                tp3HitAt: saved.tp3HitAt,
+                slHitAt: saved.slHitAt,
+              }
+            : signal;
+        }),
+      );
+    } finally {
+      setCheckingHits(false);
+    }
   }, []);
 
   const analyzePair = useCallback(
@@ -232,6 +260,7 @@ export default function Terminal({
         }
         if (view === "signals") await loadSignals(false);
         if (view === "history") await loadHistory();
+        await checkLiveHits().catch(() => undefined);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
       } finally {
@@ -241,7 +270,7 @@ export default function Terminal({
     return () => {
       cancelled = true;
     };
-  }, [view, loadMarket, loadSignals, loadHistory]);
+  }, [view, loadMarket, loadSignals, loadHistory, checkLiveHits]);
 
   useEffect(() => {
     if (view !== "listings") return;
@@ -270,6 +299,26 @@ export default function Terminal({
     }, 1000);
     return () => clearInterval(tick);
   }, [view, loadMarket, loadSignals, loadListings, loadHistory, selected, chartTf, analyzePair]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      checkLiveHits().catch(() => undefined);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [checkLiveHits]);
+
+  const filteredHistory = useMemo(() => {
+    const q = historyQuery.trim().toUpperCase();
+    return history.filter((item) => {
+      if (q && !item.symbol.includes(q)) return false;
+      const status = String(item.status || "ACTIVE");
+      if (historyFilter === "active") return ["ACTIVE", "Active", "TP1_HIT", "TP2_HIT", "TP1 Hit", "TP2 Hit"].includes(status);
+      if (historyFilter === "tp") return ["TP1_HIT", "TP2_HIT", "TP3_HIT", "TP1 Hit", "TP2 Hit", "TP3 Hit"].includes(status);
+      if (historyFilter === "sl") return status === "SL_HIT" || status === "SL Hit";
+      if (historyFilter === "LONG" || historyFilter === "SHORT") return item.direction === historyFilter;
+      return true;
+    });
+  }, [history, historyFilter, historyQuery]);
 
   const calcOut = useMemo(() => {
     const balance = Number(calc.balance);
@@ -318,6 +367,7 @@ export default function Terminal({
           <span className="pill">
             {session?.verified ? session.name || session.email || "Signed in" : "Sign-in via Grok Bot"}
           </span>
+          <InstallAppButton />
         </div>
       </header>
 
@@ -358,11 +408,47 @@ export default function Terminal({
         </div>
       </section>
 
+      <section className="analytics-bar">
+        <div className="stat">
+          <span>Saved signals</span>
+          <strong className="num">{summary?.total ?? 0}</strong>
+        </div>
+        <div className="stat">
+          <span>Active trades</span>
+          <strong className="num">{summary?.active ?? 0}</strong>
+        </div>
+        <div className="stat">
+          <span>TP hits</span>
+          <strong className="num up">
+            {summary?.tpHits ?? 0}
+            <small>
+              {" "}
+              {summary?.tp1Hits ?? 0}/{summary?.tp2Hits ?? 0}/{summary?.tp3Hits ?? 0}
+            </small>
+          </strong>
+        </div>
+        <div className="stat">
+          <span>SL hits</span>
+          <strong className="num down">{summary?.slHits ?? 0}</strong>
+        </div>
+        <div className="stat">
+          <span>Live win rate</span>
+          <strong className="num">{summary ? `${(summary.winRate * 100).toFixed(1)}%` : "—"}</strong>
+        </div>
+        <div className="stat">
+          <span>Cumulative PnL</span>
+          <strong className={`num ${(summary?.cumulativePnl ?? 0) >= 0 ? "up" : "down"}`}>
+            {summary ? `${summary.cumulativePnl >= 0 ? "+" : ""}${summary.cumulativePnl.toFixed(2)}%` : "—"}
+          </strong>
+        </div>
+      </section>
+
       <div className="workspace">
         <nav className="sidenav">
           {(
             [
               ["signals", "Daily 10 Signals"],
+              ["charts", "Charts"],
               ["listings", "Listings Explorer"],
               ["history", "Signal History"],
               ["calculator", "Risk Calculator"],
@@ -382,7 +468,7 @@ export default function Terminal({
               <div className="toolbar">
                 <div>
                   <h2>Top 10 Daily Signals</h2>
-                  <p>Highest-conviction long and short setups from live MEXC candle closes.</p>
+                  <p>Highest-confluence long and short setups after liquidity, trend, momentum, and volume filters.</p>
                 </div>
                 <div className="controls">
                   <div className="tf">
@@ -406,6 +492,44 @@ export default function Terminal({
                   <SignalCard key={signal.id} signal={signal} defaultOpen />
                 ))}
               </div>
+            </>
+          )}
+
+          {view === "charts" && (
+            <>
+              <div className="toolbar">
+                <div>
+                  <h2>Signal Charts</h2>
+                  <p>Live candlesticks with entry, take-profit, and stop levels for the selected setup.</p>
+                </div>
+              </div>
+              <div className="chart-pills">
+                {signals.map((signal) => (
+                  <button
+                    key={signal.id}
+                    className={`pill ${selected?.id === signal.id || (!selected && signals[0]?.id === signal.id) ? "cached" : ""}`}
+                    type="button"
+                    onClick={() => {
+                      setSelected(signal);
+                      setChartTf(signal.timeframe);
+                    }}
+                  >
+                    {signal.symbol.replace("_", "")} {signal.direction}
+                  </button>
+                ))}
+              </div>
+              {signals[0] ? (
+                <div className="card" style={{ padding: 12 }}>
+                  <CandlestickChart
+                    symbol={(selected ?? signals[0]).symbol}
+                    timeframe={chartTf}
+                    onTimeframe={setChartTf}
+                    signal={selected ?? signals[0]}
+                  />
+                </div>
+              ) : (
+                <div className="empty">Charts appear after the daily signals load.</div>
+              )}
             </>
           )}
 
@@ -557,36 +681,56 @@ export default function Terminal({
             <>
               <div className="toolbar">
                 <div>
-                  <h2>Signal History</h2>
-                  <p>Open signals are marked to live MEXC prices and candle extremes.</p>
+                  <h2>Saved History / Trade Log</h2>
+                  <p>Every signal, TP hit, and SL hit is stored on the server and mirrored in this browser vault.</p>
                 </div>
-                <button className="btn" type="button" onClick={() => loadHistory()}>
-                  Refresh status
-                </button>
+                <div className="controls">
+                  <button className="btn primary" type="button" disabled={checkingHits} onClick={() => checkLiveHits()}>
+                    {checkingHits ? "Checking…" : "Check Live Hits"}
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => downloadText("mexc-signal-history.csv", historyToCsv(filteredHistory), "text/csv")}
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() =>
+                      downloadText("mexc-signal-history.json", JSON.stringify(filteredHistory, null, 2), "application/json")
+                    }
+                  >
+                    Export JSON
+                  </button>
+                </div>
               </div>
-              <div className="history-summary">
-                <div className="stat">
-                  <span>Total</span>
-                  <strong className="num">{summary?.total ?? 0}</strong>
-                </div>
-                <div className="stat">
-                  <span>Active</span>
-                  <strong className="num">{summary?.active ?? 0}</strong>
-                </div>
-                <div className="stat">
-                  <span>Closed</span>
-                  <strong className="num">{summary?.closed ?? 0}</strong>
-                </div>
-                <div className="stat">
-                  <span>TP / SL hits</span>
-                  <strong className="num">
-                    {summary?.tpHits ?? 0} / {summary?.slHits ?? 0}
-                  </strong>
-                </div>
-                <div className="stat">
-                  <span>Hit rate</span>
-                  <strong className="num">{summary ? `${(summary.hitRate * 100).toFixed(1)}%` : "—"}</strong>
-                </div>
+              <div className="filter-pills">
+                {(
+                  [
+                    ["all", "All"],
+                    ["active", "Active"],
+                    ["tp", "TP Hit"],
+                    ["sl", "SL Hit"],
+                    ["LONG", "LONG"],
+                    ["SHORT", "SHORT"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    className={`pill ${historyFilter === id ? "cached" : ""}`}
+                    type="button"
+                    onClick={() => setHistoryFilter(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <input
+                  value={historyQuery}
+                  onChange={(e) => setHistoryQuery(e.target.value)}
+                  placeholder="Search symbol"
+                />
               </div>
               <div className="table-wrap history-table">
                 <table>
@@ -595,41 +739,56 @@ export default function Terminal({
                       <th>Time</th>
                       <th>Pair</th>
                       <th>Side</th>
-                      <th>TF</th>
-                      <th>Entry</th>
-                      <th>Last</th>
                       <th>Status</th>
-                      <th>Conf</th>
+                      <th>Entry</th>
+                      <th>SL</th>
+                      <th>TP1</th>
+                      <th>TP2</th>
+                      <th>TP3</th>
+                      <th>Hit price</th>
+                      <th>PnL%</th>
+                      <th>Grade</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {history.map((item) => (
+                    {filteredHistory.map((item) => (
                       <tr key={item.id}>
                         <td className="num">{formatTime(item.createdAt || item.timestamp)}</td>
                         <td>{item.symbol}</td>
                         <td>
                           <span className={`dir ${item.direction}`}>{item.direction}</span>
                         </td>
-                        <td>{item.timeframe}</td>
+                        <td>
+                          <span className={`status-badge status-${(item.status || "ACTIVE").toLowerCase()}`}>
+                            {statusLabel(item.status)}
+                          </span>
+                        </td>
                         <td className="num">{formatPrice(item.entry, item.priceScale)}</td>
-                        <td className="num">{formatPrice(item.lastPrice, item.priceScale)}</td>
-                        <td>{item.status}</td>
-                        <td className="num">{item.confidence}%</td>
+                        <td className="num">{formatPrice(item.sl, item.priceScale)}</td>
+                        <td className="num">{formatPrice(item.tp1, item.priceScale)}</td>
+                        <td className="num">{formatPrice(item.tp2, item.priceScale)}</td>
+                        <td className="num">{formatPrice(item.tp3, item.priceScale)}</td>
+                        <td className="num">{item.hitPrice ? formatPrice(item.hitPrice, item.priceScale) : "—"}</td>
+                        <td className={`num ${(item.pnlPercent ?? 0) >= 0 ? "up" : "down"}`}>
+                          {(item.pnlPercent ?? 0).toFixed(2)}%
+                        </td>
+                        <td>{item.grade ?? "—"}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
               <div className="history-cards">
-                {history.map((item) => (
+                {filteredHistory.map((item) => (
                   <div key={item.id} className="card" style={{ padding: 12 }}>
                     <div className="card-head" style={{ padding: 0 }}>
                       <strong>{item.symbol}</strong>
                       <span className={`dir ${item.direction}`}>{item.direction}</span>
                     </div>
                     <div className="num" style={{ color: "var(--muted)", marginTop: 6, fontSize: 12 }}>
-                      {item.status} · {item.timeframe} · {item.confidence}% · Entry{" "}
-                      {formatPrice(item.entry, item.priceScale)} · Last {formatPrice(item.lastPrice, item.priceScale)}
+                      {statusLabel(item.status)} · {item.timeframe} · Entry {formatPrice(item.entry, item.priceScale)} · SL{" "}
+                      {formatPrice(item.sl, item.priceScale)} · TP1 {formatPrice(item.tp1, item.priceScale)} · PnL{" "}
+                      {(item.pnlPercent ?? 0).toFixed(2)}%
                     </div>
                   </div>
                 ))}
@@ -721,9 +880,9 @@ export default function Terminal({
         {(
           [
             ["signals", "Signals"],
+            ["charts", "Charts"],
             ["listings", "Listings"],
             ["history", "History"],
-            ["calculator", "Risk"],
           ] as const
         ).map(([id, label]) => (
           <button key={id} className={view === id ? "active" : ""} onClick={() => setView(id)} type="button">

@@ -1,14 +1,5 @@
-import {
-  atr,
-  crossedDown,
-  crossedUp,
-  ema,
-  lastFinite,
-  macd,
-  rsi,
-  sma,
-} from "./indicators";
-import type { Candle, ContractDetail, DataSource, Direction, Signal, Ticker, Timeframe } from "./types";
+import { atr, crossedDown, crossedUp, ema, lastFinite, macd, rsi, sma } from "./indicators";
+import type { Candle, ContractDetail, DataSource, Direction, Signal, SignalGrade, Ticker, Timeframe } from "./types";
 import { TIMEFRAME_SECONDS } from "./types";
 
 function roundTo(value: number, scale: number) {
@@ -50,6 +41,42 @@ function leverageRange(slPct: number, maxLeverage: number) {
   return { min: Math.min(min, cap), max: Math.min(max, cap) };
 }
 
+function slope(values: number[], index: number, lookback = 5) {
+  const prev = values[index - lookback];
+  const now = values[index];
+  if (!Number.isFinite(prev) || !Number.isFinite(now) || prev === 0) return 0;
+  return (now - prev) / Math.abs(prev);
+}
+
+function swingLow(candles: Candle[], lookback: number) {
+  const slice = candles.slice(-lookback);
+  return Math.min(...slice.map((c) => c.low));
+}
+
+function swingHigh(candles: Candle[], lookback: number) {
+  const slice = candles.slice(-lookback);
+  return Math.max(...slice.map((c) => c.high));
+}
+
+function wickNoise(candles: Candle[], lookback = 12) {
+  const slice = candles.slice(-lookback);
+  if (!slice.length) return 1;
+  const ratios = slice.map((c) => {
+    const range = c.high - c.low;
+    if (range <= 0) return 1;
+    const body = Math.abs(c.close - c.open);
+    return 1 - body / range;
+  });
+  return ratios.reduce((a, b) => a + b, 0) / ratios.length;
+}
+
+function gradeFor(score: number): SignalGrade | null {
+  if (score >= 86) return "A+";
+  if (score >= 76) return "A";
+  if (score >= 60) return "B+";
+  return null;
+}
+
 export function analyzeCandles(input: {
   symbol: string;
   displayName: string;
@@ -58,136 +85,138 @@ export function analyzeCandles(input: {
   detail: ContractDetail;
   timeframe: Timeframe;
   source: DataSource;
+  relaxed?: boolean;
+  debug?: (reason: string) => void;
 }): Signal | null {
+  const fail = (reason: string) => {
+    input.debug?.(reason);
+    return null;
+  };
   const closed = closedCandles(input.candles, input.timeframe);
-  if (closed.length < 60) return null;
+  if (closed.length < 210) return fail(`candles:${closed.length}`);
+  const minVolume = input.relaxed ? 3_000_000 : 4_000_000;
+  if ((input.ticker.amount24 || 0) < minVolume) return fail("volume");
 
   const closes = closed.map((c) => c.close);
   const volumes = closed.map((c) => c.volume);
-  const ema9 = ema(closes, 9);
-  const ema21 = ema(closes, 21);
+  const ema20 = ema(closes, 20);
   const ema50 = ema(closes, 50);
+  const ema200 = ema(closes, 200);
   const rsi14 = rsi(closes, 14);
   const macdSet = macd(closes, 12, 26, 9);
   const atr14 = atr(closed, 14);
   const volSma = sma(volumes, 20);
 
   const i = closed.length - 1;
-  const prev = i - 1;
   const price = input.ticker.lastPrice || closed[i].close;
-  const e9 = ema9[i];
-  const e21 = ema21[i];
+  const e20 = ema20[i];
   const e50 = ema50[i];
+  const e200 = ema200[i];
   const rsiNow = rsi14[i];
-  const rsiPrev = rsi14[prev];
   const macdNow = macdSet.line[i];
   const macdSig = macdSet.signal[i];
   const histNow = macdSet.hist[i];
-  const histPrev = macdSet.hist[prev];
+  const histPrev = macdSet.hist[i - 1];
   const atrNow = atr14[i];
   const volNow = volumes[i];
   const volAvg = volSma[i];
   const volumeRatio = volAvg > 0 ? volNow / volAvg : 1;
+  const slope20 = slope(ema20, i);
+  const slope50 = slope(ema50, i);
+  const slope200 = slope(ema200, i, 8);
 
-  if (![e9, e21, e50, rsiNow, macdNow, macdSig, histNow, atrNow].every(Number.isFinite) || atrNow <= 0) {
-    return null;
+  if (![e20, e50, e200, rsiNow, macdNow, macdSig, histNow, atrNow].every(Number.isFinite) || atrNow <= 0 || price <= 0) {
+    return fail("indicators");
+  }
+
+  const atrPct = (atrNow / price) * 100;
+  const emaGap = Math.abs(e20 - e50) / price;
+  const noisy = wickNoise(closed) > (input.relaxed ? 0.74 : 0.68);
+  const ranging = emaGap < 0.0022 && Math.abs(slope20) < 0.0012 && Math.abs(slope50) < 0.0009;
+  if (noisy || ranging || atrPct < 0.15 || atrPct > 9) {
+    return fail(noisy ? "noisy" : ranging ? "ranging" : `atr:${atrPct.toFixed(2)}`);
   }
 
   const longReasons: string[] = [];
   const shortReasons: string[] = [];
-  let longScore = 38;
-  let shortScore = 38;
+  let longScore = 0;
+  let shortScore = 0;
+  let longPillars = 0;
+  let shortPillars = 0;
 
-  const bullStack = e9 > e21 && e21 > e50;
-  const bearStack = e9 < e21 && e21 < e50;
-  if (bullStack) {
-    longScore += 14;
-    longReasons.push("EMA 9/21/50 bullish stack confirms uptrend");
+  const bullTrend = e20 > e50 && price > e50 && price > e200 && slope20 > 0;
+  const bearTrend = e20 < e50 && price < e50 && price < e200 && slope20 < 0;
+  if (bullTrend) {
+    longScore += e50 > e200 && slope50 >= 0 ? 28 : 20;
+    longPillars += 1;
+    longReasons.push(
+      e50 > e200
+        ? "EMA 20/50/200 bullish alignment with rising slopes"
+        : "EMA 20/50 bullish stack with price holding above EMA 200",
+    );
   }
-  if (bearStack) {
-    shortScore += 14;
-    shortReasons.push("EMA 9/21/50 bearish stack confirms downtrend");
+  if (bearTrend) {
+    shortScore += e50 < e200 && slope50 <= 0 ? 28 : 20;
+    shortPillars += 1;
+    shortReasons.push(
+      e50 < e200
+        ? "EMA 20/50/200 bearish alignment with falling slopes"
+        : "EMA 20/50 bearish stack with price holding below EMA 200",
+    );
   }
-  if (price > e50) {
+  if (slope200 > 0 && price > e200) {
     longScore += 6;
-    longReasons.push("Price holding above EMA 50");
-  } else {
+    longReasons.push("EMA 200 slope is rising");
+  }
+  if (slope200 < 0 && price < e200) {
     shortScore += 6;
-    shortReasons.push("Price holding below EMA 50");
-  }
-  if (crossedUp(ema9, ema21, 3)) {
-    longScore += 12;
-    longReasons.push("EMA 9 crossed above EMA 21");
-  }
-  if (crossedDown(ema9, ema21, 3)) {
-    shortScore += 12;
-    shortReasons.push("EMA 9 crossed below EMA 21");
+    shortReasons.push("EMA 200 slope is falling");
   }
 
-  if (rsiNow < 32 && rsiNow > rsiPrev) {
-    longScore += 12;
-    longReasons.push("RSI oversold bounce from below 32");
-  } else if (rsiNow >= 45 && rsiNow <= 62 && rsiNow > rsiPrev) {
-    longScore += 8;
-    longReasons.push("RSI recovering through the midline with upside momentum");
-  } else if (rsiNow > 72) {
-    longScore -= 8;
-    shortScore += 6;
-    shortReasons.push("RSI overbought, fade risk elevated");
-  }
-
-  if (rsiNow > 68 && rsiNow < rsiPrev) {
-    shortScore += 12;
-    shortReasons.push("RSI overbought rejection from above 68");
-  } else if (rsiNow <= 55 && rsiNow >= 38 && rsiNow < rsiPrev) {
-    shortScore += 8;
-    shortReasons.push("RSI rolling over from the midline with downside momentum");
-  } else if (rsiNow < 28) {
-    shortScore -= 8;
-    longScore += 6;
-    longReasons.push("RSI deeply oversold, bounce risk elevated");
-  }
-
-  if (macdNow > macdSig && histNow > 0) {
+  const longMomentum = rsiNow >= 48 && rsiNow <= 66 && histNow > 0 && macdNow >= macdSig;
+  const shortMomentum = rsiNow <= 52 && rsiNow >= 34 && histNow < 0 && macdNow <= macdSig;
+  if (rsiNow > 72) {
+    longScore -= 18;
+  } else if (longMomentum) {
+    longScore += 22;
+    longPillars += 1;
+    longReasons.push(`RSI ${rsiNow.toFixed(1)} is in the long momentum zone with MACD confirmation`);
+  } else if (rsiNow >= 45 && rsiNow < 48 && histNow > histPrev && histNow > 0) {
     longScore += 10;
-    longReasons.push("MACD line above signal with positive histogram");
+    longReasons.push("MACD histogram is turning up from a constructive RSI base");
   }
-  if (macdNow < macdSig && histNow < 0) {
+  if (rsiNow < 28) {
+    shortScore -= 18;
+  } else if (shortMomentum) {
+    shortScore += 22;
+    shortPillars += 1;
+    shortReasons.push(`RSI ${rsiNow.toFixed(1)} is in the short momentum zone with MACD confirmation`);
+  } else if (rsiNow <= 55 && rsiNow > 52 && histNow < histPrev && histNow < 0) {
     shortScore += 10;
-    shortReasons.push("MACD line below signal with negative histogram");
+    shortReasons.push("MACD histogram is turning down from a constructive RSI base");
   }
-  if (crossedUp(macdSet.line, macdSet.signal, 3)) {
+  if (crossedUp(macdSet.line, macdSet.signal, 3) && rsiNow < 70) {
     longScore += 8;
     longReasons.push("MACD bullish cross in the last three closes");
   }
-  if (crossedDown(macdSet.line, macdSet.signal, 3)) {
+  if (crossedDown(macdSet.line, macdSet.signal, 3) && rsiNow > 30) {
     shortScore += 8;
     shortReasons.push("MACD bearish cross in the last three closes");
   }
-  if (histNow > histPrev && histNow > 0) {
-    longScore += 4;
-    longReasons.push("MACD histogram expanding higher");
-  }
-  if (histNow < histPrev && histNow < 0) {
-    shortScore += 4;
-    shortReasons.push("MACD histogram expanding lower");
-  }
 
-  if (volumeRatio >= 1.8) {
-    if (closed[i].close >= closed[i].open) {
-      longScore += 10;
-      longReasons.push(`Volume surge ${volumeRatio.toFixed(2)}× the 20-period average on an up candle`);
-    } else {
-      shortScore += 10;
-      shortReasons.push(`Volume surge ${volumeRatio.toFixed(2)}× the 20-period average on a down candle`);
+  const recentVol = (volumes[i] + volumes[i - 1] + volumes[i - 2]) / 3;
+  const recentRatio = volAvg > 0 ? recentVol / volAvg : 1;
+  if (volumeRatio >= 1.15 || recentRatio >= 1.08) {
+    const shown = Math.max(volumeRatio, recentRatio);
+    if (closed[i].close >= closed[i].open || price > e20) {
+      longScore += shown >= 1.5 ? 16 : 10;
+      longPillars += 1;
+      longReasons.push(`Volume confirmation ${shown.toFixed(2)}× the 20-period average`);
     }
-  } else if (volumeRatio >= 1.35) {
-    if (closed[i].close >= closed[i].open) {
-      longScore += 6;
-      longReasons.push(`Volume momentum ${volumeRatio.toFixed(2)}× average supports the bid`);
-    } else {
-      shortScore += 6;
-      shortReasons.push(`Volume momentum ${volumeRatio.toFixed(2)}× average supports the offer`);
+    if (closed[i].close <= closed[i].open || price < e20) {
+      shortScore += shown >= 1.5 ? 16 : 10;
+      shortPillars += 1;
+      shortReasons.push(`Volume confirmation ${shown.toFixed(2)}× the 20-period average`);
     }
   }
 
@@ -200,40 +229,58 @@ export function analyzeCandles(input: {
     shortReasons.push("Elevated positive funding rate favors short positioning");
   }
 
-  const direction: Direction = longScore >= shortScore ? "LONG" : "SHORT";
-  const rawScore = direction === "LONG" ? longScore : shortScore;
-  const opposing = direction === "LONG" ? shortScore : longScore;
-  const confidence = Math.max(1, Math.min(99, Math.round(rawScore - Math.max(0, opposing - 50) * 0.25)));
-  const reasons = (direction === "LONG" ? longReasons : shortReasons).slice(0, 6);
-  if (reasons.length === 0) {
-    reasons.push(
-      direction === "LONG"
-        ? "Composite trend, momentum, and volume scores lean long"
-        : "Composite trend, momentum, and volume scores lean short",
-    );
-  }
-  reasons.push(`ATR(14) volatility stop sized at 1.4× ATR (${atrNow.toPrecision(4)})`);
+  const minPillars = 2;
+  const direction: Direction | null =
+    longScore >= shortScore + 6 && longPillars >= minPillars
+      ? "LONG"
+      : shortScore >= longScore + 6 && shortPillars >= minPillars
+        ? "SHORT"
+        : null;
+  if (!direction) return fail(`score L${longScore}/${longPillars} S${shortScore}/${shortPillars}`);
 
+  const rawScore = direction === "LONG" ? longScore : shortScore;
+  const reasons = (direction === "LONG" ? longReasons : shortReasons).slice(0, 6);
   const scale = input.detail.priceScale ?? 4;
   const entry = roundTo(price, scale);
+  const swingBuffer = atrNow * 0.18;
+  const structureSl =
+    direction === "LONG" ? swingLow(closed, 14) - swingBuffer : swingHigh(closed, 14) + swingBuffer;
+  const atrSl = direction === "LONG" ? entry - atrNow * 1.35 : entry + atrNow * 1.35;
+  let sl = direction === "LONG" ? Math.min(structureSl, atrSl) : Math.max(structureSl, atrSl);
+  sl = roundTo(sl, scale);
+  const risk = Math.abs(entry - sl);
+  if (risk <= 0) return fail("risk0");
+  const riskAtr = risk / atrNow;
+  if (riskAtr < 0.9 || riskAtr > 4.2) return fail(`riskAtr:${riskAtr.toFixed(2)}`);
+
+  const tp1 = roundTo(direction === "LONG" ? entry + risk * 1.35 : entry - risk * 1.35, scale);
+  const tp2 = roundTo(direction === "LONG" ? entry + risk * 2.35 : entry - risk * 2.35, scale);
+  const tp3 = roundTo(direction === "LONG" ? entry + risk * 3.6 : entry - risk * 3.6, scale);
   const zone = atrNow * 0.12;
-  const risk = atrNow * 1.4;
-  const sl = roundTo(direction === "LONG" ? entry - risk : entry + risk, scale);
-  const tp1 = roundTo(direction === "LONG" ? entry + risk : entry - risk, scale);
-  const tp2 = roundTo(direction === "LONG" ? entry + atrNow * 2.2 : entry - atrNow * 2.2, scale);
-  const tp3 = roundTo(direction === "LONG" ? entry + atrNow * 3.2 : entry - atrNow * 3.2, scale);
   const entryLow = roundTo(entry - zone, scale);
   const entryHigh = roundTo(entry + zone, scale);
   const slPct = Math.abs(pctMove(entry, sl));
   const rr = slPct === 0 ? 0 : Math.abs(pctMove(entry, tp2)) / slPct;
+  if (rr < 2) return fail(`rr:${rr.toFixed(2)}`);
+
+  reasons.push(
+    direction === "LONG"
+      ? `Stop sits beyond the recent swing low with ATR buffer (${riskAtr.toFixed(2)}× ATR)`
+      : `Stop sits beyond the recent swing high with ATR buffer (${riskAtr.toFixed(2)}× ATR)`,
+  );
+  reasons.push(`Stepped targets at 1.35R / 2.35R / 3.60R with TP2 R:R ${rr.toFixed(2)}`);
+
+  const structureScore = 14;
+  const confluence = Math.max(1, Math.min(99, Math.round(rawScore + structureScore)));
+  const grade = gradeFor(confluence);
+  if (!grade) return fail(`grade:${confluence}`);
+  if (direction === "LONG" && !(sl < entry && tp1 > entry && tp2 > tp1 && tp3 > tp2)) return fail("levels");
+  if (direction === "SHORT" && !(sl > entry && tp1 < entry && tp2 < tp1 && tp3 < tp2)) return fail("levels");
+  if (!(entry > 0 && sl > 0 && tp1 > 0 && tp2 > 0 && tp3 > 0)) return fail("nonpositive");
+
   const lev = leverageRange(slPct, input.detail.maxLeverage);
-
-  if (!(entry > 0 && sl > 0 && tp1 > 0 && tp2 > 0 && tp3 > 0)) return null;
-  if (direction === "LONG" && !(sl < entry && tp1 > entry && tp2 > tp1 && tp3 > tp2)) return null;
-  if (direction === "SHORT" && !(sl > entry && tp1 < entry && tp2 < tp1 && tp3 < tp2)) return null;
-
   return {
-    id: `${input.symbol}-${input.timeframe}-${direction}-${Date.now()}`,
+    id: `${input.symbol}-${input.timeframe}-${direction}-${new Date().toISOString().slice(0, 10)}`,
     symbol: input.symbol,
     displayName: input.displayName,
     direction,
@@ -250,14 +297,16 @@ export function analyzeCandles(input: {
     tp3Pct: pctMove(entry, tp3),
     slPct,
     rr: Number(rr.toFixed(2)),
-    confidence,
+    confidence: confluence,
+    grade,
+    confluence,
     leverageMin: lev.min,
     leverageMax: lev.max,
     reasons,
     indicators: {
-      ema9: e9,
-      ema21: e21,
-      ema50: e50,
+      ema9: e20,
+      ema21: e50,
+      ema50: e200,
       rsi14: rsiNow,
       macd: macdNow,
       macdSignal: macdSig,
@@ -266,11 +315,14 @@ export function analyzeCandles(input: {
       volumeRatio,
     },
     lastPrice: price,
+    currentPrice: price,
     fundingRate: funding,
     change24h: input.ticker.riseFallRate,
     priceScale: scale,
     timestamp: new Date().toISOString(),
     source: input.source,
+    status: "ACTIVE",
+    pnlPercent: 0,
   };
 }
 

@@ -3,7 +3,21 @@
 import { useState } from "react";
 import CandlestickChart from "./CandlestickChart";
 import { copySignalText, formatChangePct, formatPct, formatPrice, formatTime } from "@/lib/format";
+import { statusLabel } from "@/lib/hits";
 import type { Signal, Timeframe } from "@/lib/types";
+
+function progressPct(signal: Signal, price: number) {
+  const long = signal.direction === "LONG";
+  const start = signal.sl;
+  const end = signal.tp3;
+  const span = Math.abs(end - start) || 1;
+  const raw = long ? ((price - start) / span) * 100 : ((start - price) / span) * 100;
+  return Math.max(0, Math.min(100, raw));
+}
+
+function levelPct(signal: Signal, level: number) {
+  return progressPct(signal, level);
+}
 
 export default function SignalCard({
   signal,
@@ -15,6 +29,10 @@ export default function SignalCard({
   const [open, setOpen] = useState(defaultOpen);
   const [tf, setTf] = useState<Timeframe>(signal.timeframe);
   const [copied, setCopied] = useState(false);
+  const price = signal.currentPrice ?? signal.lastPrice;
+  const pnl = signal.pnlPercent ?? 0;
+  const status = statusLabel(signal.status);
+  const marker = progressPct(signal, price);
 
   async function copy() {
     await navigator.clipboard.writeText(copySignalText(signal));
@@ -28,14 +46,45 @@ export default function SignalCard({
         <div>
           <div className="pair">{signal.symbol.replace("_", "")}</div>
           <div className="num" style={{ color: "var(--muted)", fontSize: 12, marginTop: 3 }}>
-            {formatPrice(signal.lastPrice, signal.priceScale)} · {formatChangePct(signal.change24h)} · {signal.timeframe}
+            Live {formatPrice(price, signal.priceScale)} · {formatChangePct(signal.change24h)} · {signal.timeframe}
           </div>
         </div>
         <div style={{ textAlign: "right" }}>
-          <span className={`dir ${signal.direction}`}>{signal.direction}</span>
-          <div className="num" style={{ marginTop: 6, fontSize: 12 }}>
-            {signal.confidence}% conf
+          <div className="badge-row">
+            {signal.grade ? <span className={`grade grade-${signal.grade.replace("+", "plus")}`}>{signal.grade}</span> : null}
+            <span className={`dir ${signal.direction}`}>{signal.direction}</span>
           </div>
+          <div className="num" style={{ marginTop: 6, fontSize: 12 }}>
+            {signal.confidence}% confluence
+          </div>
+          <div className={`pnl-badge ${pnl >= 0 ? "up" : "down"}`}>
+            {pnl >= 0 ? "+" : ""}
+            {pnl.toFixed(2)}% {status === "ACTIVE" ? "unrealized" : "PnL"}
+          </div>
+        </div>
+      </div>
+      <div className="status-row">
+        <span className={`status-badge status-${(signal.status || "ACTIVE").toLowerCase()}`}>{status}</span>
+        {signal.tp1HitAt ? <span className="hit-time">TP1 {formatTime(signal.tp1HitAt)}</span> : null}
+        {signal.tp2HitAt ? <span className="hit-time">TP2 {formatTime(signal.tp2HitAt)}</span> : null}
+        {signal.tp3HitAt ? <span className="hit-time">TP3 {formatTime(signal.tp3HitAt)}</span> : null}
+        {signal.slHitAt ? <span className="hit-time">SL {formatTime(signal.slHitAt)}</span> : null}
+      </div>
+      <div className="progress-wrap">
+        <div className="progress-track">
+          <i className="progress-fill" style={{ width: `${marker}%` }} />
+          <b className="progress-marker" style={{ left: `${marker}%` }} />
+          {[
+            ["SL", signal.sl],
+            ["Entry", signal.entry],
+            ["TP1", signal.tp1],
+            ["TP2", signal.tp2],
+            ["TP3", signal.tp3],
+          ].map(([label, level]) => (
+            <span key={label} className="progress-level" style={{ left: `${levelPct(signal, Number(level))}%` }}>
+              {label}
+            </span>
+          ))}
         </div>
       </div>
       <div className="levels">
@@ -50,35 +99,38 @@ export default function SignalCard({
           </strong>
         </div>
         <div className="level">
-          <span>Stop loss</span>
+          <span>Stop loss {signal.slHitAt ? "✓" : ""}</span>
           <strong className="num down">
             {formatPrice(signal.sl, signal.priceScale)} ({formatPct(-Math.abs(signal.slPct) / 100)})
           </strong>
         </div>
         <div className="level">
-          <span>TP1</span>
+          <span>TP1 {signal.tp1HitAt ? "✓" : ""}</span>
           <strong className="num up">
             {formatPrice(signal.tp1, signal.priceScale)} ({formatPct(signal.tp1Pct / 100)})
           </strong>
         </div>
         <div className="level">
-          <span>TP2</span>
+          <span>TP2 {signal.tp2HitAt ? "✓" : ""}</span>
           <strong className="num up">
             {formatPrice(signal.tp2, signal.priceScale)} ({formatPct(signal.tp2Pct / 100)})
           </strong>
         </div>
         <div className="level">
-          <span>TP3 / R:R</span>
+          <span>TP3 / R:R {signal.tp3HitAt ? "✓" : ""}</span>
           <strong className="num up">
             {formatPrice(signal.tp3, signal.priceScale)} · {signal.rr.toFixed(2)}
           </strong>
         </div>
       </div>
-      <ul className="reasons">
-        {(signal.reasons || []).map((reason) => (
-          <li key={reason}>{reason}</li>
-        ))}
-      </ul>
+      <div className="confluence-box">
+        <strong>Setup Confluence / Why This Signal</strong>
+        <ul className="reasons">
+          {(signal.reasons || []).map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      </div>
       {open ? (
         <CandlestickChart symbol={signal.symbol} timeframe={tf} onTimeframe={setTf} signal={signal} />
       ) : null}

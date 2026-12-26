@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import Terminal from "@/components/Terminal";
 import { getMarketSnapshot, scanDailySignals } from "@/lib/market";
+import { enrichDailySignals } from "@/lib/store";
 import type { MarketOverview, Signal, SourceMeta } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -21,7 +22,14 @@ async function loadInitialBoard(): Promise<InitialBoard> {
   ]);
   const market = marketResult.status === "fulfilled" ? marketResult.value : null;
   const daily = dailyResult.status === "fulfilled" ? dailyResult.value : null;
-  const signals = daily?.signals ?? [];
+  let signals = daily?.signals ?? [];
+  if (signals.length) {
+    try {
+      signals = await enrichDailySignals(signals);
+    } catch {
+      // Keep live scan results even if persistence is unavailable.
+    }
+  }
   const error =
     signals.length > 0
       ? null

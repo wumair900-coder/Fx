@@ -107,6 +107,7 @@ export async function analyzeSymbol(
   symbol: string,
   timeframe: Timeframe,
   snapshot?: MarketSnapshot,
+  relaxed = false,
 ): Promise<{ signal: Signal | null; meta: SourceMeta; listing: Listing | null }> {
   const market = snapshot ?? (await getMarketSnapshot("all"));
   const detail = market.details.find((d) => d.symbol === symbol);
@@ -115,7 +116,7 @@ export async function analyzeSymbol(
   if (!detail || !ticker) {
     throw new Error(`Unknown MEXC futures contract ${symbol}`);
   }
-  const klines = await getKlines(symbol, timeframe, 200);
+  const klines = await getKlines(symbol, timeframe, 280);
   const source = worseSource(market.meta.source, klines.meta.source);
   const signal = analyzeCandles({
     symbol,
@@ -125,6 +126,7 @@ export async function analyzeSymbol(
     detail,
     timeframe,
     source,
+    relaxed,
   });
   if (signal) {
     writeCache(`bias:${symbol}:${timeframe}`, { bias: signal.direction, confidence: signal.confidence }, 120_000);
@@ -164,6 +166,10 @@ export async function attachBiases(listings: Listing[], timeframe: Timeframe, li
 
 type DailyPayload = { signals: Signal[]; meta: SourceMeta; scanned: number; overview: MarketOverview };
 
+function dailyCacheKey(timeframe: Timeframe) {
+  return `daily:v5:${timeframe}`;
+}
+
 async function readDailyFallback(cacheKey: string, error: string | null): Promise<DailyPayload | null> {
   const memory = readCache<DailyPayload>(cacheKey);
   if (memory?.value.signals.length) {
@@ -196,7 +202,7 @@ async function readDailyFallback(cacheKey: string, error: string | null): Promis
 }
 
 export async function scanDailySignals(timeframe: Timeframe, force = false) {
-  const cacheKey = `daily:${timeframe}`;
+  const cacheKey = dailyCacheKey(timeframe);
   if (!force) {
     const cached = readCache<DailyPayload>(cacheKey);
     if (cached?.fresh && cached.value.signals.length) {
@@ -217,25 +223,42 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
 
   try {
     const market = await getMarketSnapshot("usdt");
-    const liquid = market.listings.filter((l) => l.amount24 >= 1_000_000).slice(0, 36);
-    const newest = market.listings.filter((l) => l.isNew).slice(0, 6);
+    const liquid = market.listings.filter((l) => l.amount24 >= 3_000_000).slice(0, 80);
     const universe = [...liquid];
-    for (const item of newest) {
-      if (!universe.some((u) => u.symbol === item.symbol)) universe.push(item);
+
+    const analyzeUniverse = async (relaxed: boolean) =>
+      mapLimit(universe, 4, async (listing) => {
+        try {
+          return await analyzeSymbol(listing.symbol, timeframe, market, relaxed);
+        } catch {
+          return { signal: null, meta: market.meta, listing };
+        }
+      });
+
+    let analyzed = await analyzeUniverse(false);
+    const picked = analyzed
+      .map((row) => row.signal)
+      .filter((s): s is Signal => Boolean(s));
+    if (picked.length < 10) {
+      const relaxed = await analyzeUniverse(true);
+      const seen = new Set(picked.map((s) => `${s.symbol}:${s.direction}`));
+      for (const row of relaxed) {
+        if (!row.signal) continue;
+        const key = `${row.signal.symbol}:${row.signal.direction}`;
+        if (seen.has(key)) continue;
+        picked.push(row.signal);
+        seen.add(key);
+      }
+      analyzed = [...analyzed, ...relaxed];
     }
 
-    const analyzed = await mapLimit(universe, 4, async (listing) => {
-      try {
-        return await analyzeSymbol(listing.symbol, timeframe, market);
-      } catch {
-        return { signal: null, meta: market.meta, listing };
-      }
-    });
-
-    const signals = analyzed
-      .map((row) => row.signal)
-      .filter((s): s is Signal => Boolean(s))
-      .sort((a, b) => b.confidence - a.confidence || Math.abs(b.change24h) - Math.abs(a.change24h))
+    const signals = picked
+      .sort(
+        (a, b) =>
+          (b.confluence ?? b.confidence) - (a.confluence ?? a.confidence) ||
+          b.rr - a.rr ||
+          Math.abs(b.change24h) - Math.abs(a.change24h),
+      )
       .slice(0, 10);
 
     const source = analyzed.reduce<DataSource>(
