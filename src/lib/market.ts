@@ -182,7 +182,56 @@ export async function attachBiases(listings: Listing[], timeframe: Timeframe, li
 type DailyPayload = { signals: Signal[]; meta: SourceMeta; scanned: number; overview: MarketOverview };
 
 function dailyCacheKey(timeframe: Timeframe) {
-  return `daily:v5:${timeframe}`;
+  return `daily:v6:${timeframe}`;
+}
+
+function rangePct(listing: Listing) {
+  if (!listing.lastPrice) return 0;
+  return ((listing.high24 - listing.low24) / listing.lastPrice) * 100;
+}
+
+function activityScore(listing: Listing, maxAmount: number) {
+  const volumePart = Math.log10(Math.max(listing.amount24, 1)) / Math.log10(Math.max(maxAmount, 10));
+  const movePart = Math.min(1, Math.abs(listing.change24h) / 0.08);
+  const rangePart = Math.min(1, rangePct(listing) / 12);
+  return Number((volumePart * 45 + movePart * 30 + rangePart * 25).toFixed(2));
+}
+
+function selectActiveUniverse(listings: Listing[], relaxed: boolean) {
+  const liquid = [...listings].sort((a, b) => b.amount24 - a.amount24).slice(0, 80);
+  const floor = relaxed ? 2_000_000 : 5_000_000;
+  const minMove = relaxed ? 0.012 : 0.02;
+  const minRange = relaxed ? 1.6 : 2.8;
+  let active = liquid.filter(
+    (listing) => listing.amount24 >= floor && (Math.abs(listing.change24h) >= minMove || rangePct(listing) >= minRange),
+  );
+  if (active.length < 16) {
+    active = liquid.filter((listing) => listing.amount24 >= (relaxed ? 1_500_000 : 3_000_000)).slice(0, 40);
+  }
+  const maxAmount = active[0]?.amount24 || liquid[0]?.amount24 || 1;
+  return active
+    .map((listing) => ({ listing, score: activityScore(listing, maxAmount) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 36)
+    .map((row) => row.listing);
+}
+
+function withActivity(signal: Signal, listing: Listing | null, maxAmount: number): Signal {
+  if (!listing) return signal;
+  const range24h = rangePct(listing);
+  const highVolume = listing.amount24 >= 8_000_000;
+  const fastMover = Math.abs(listing.change24h) >= 0.025 || range24h >= 4;
+  const volumeSurge = (signal.indicators?.volumeRatio || 0) >= 1.25;
+  return {
+    ...signal,
+    amount24: listing.amount24,
+    volume24: listing.volume24,
+    range24h,
+    activityScore: activityScore(listing, maxAmount),
+    highVolume,
+    fastMover,
+    volumeSurge,
+  };
 }
 
 async function readDailyFallback(cacheKey: string, error: string | null): Promise<DailyPayload | null> {
@@ -238,24 +287,30 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
 
   try {
     const market = await getMarketSnapshot("usdt");
-    const liquid = market.listings.filter((l) => l.amount24 >= 3_000_000).slice(0, 80);
-    const universe = [...liquid];
+    const universe = selectActiveUniverse(market.listings, false);
+    const maxAmount = universe[0]?.amount24 || market.listings[0]?.amount24 || 1;
 
-    const analyzeUniverse = async (relaxed: boolean) =>
-      mapLimit(universe, 4, async (listing) => {
+    const analyzeUniverse = async (listings: Listing[], relaxed: boolean) =>
+      mapLimit(listings, 4, async (listing) => {
         try {
-          return await analyzeSymbol(listing.symbol, timeframe, market, relaxed);
+          const result = await analyzeSymbol(listing.symbol, timeframe, market, relaxed);
+          return {
+            ...result,
+            listing,
+            signal: result.signal ? withActivity(result.signal, listing, maxAmount) : null,
+          };
         } catch {
           return { signal: null, meta: market.meta, listing };
         }
       });
 
-    let analyzed = await analyzeUniverse(false);
+    let analyzed = await analyzeUniverse(universe, false);
     const picked = analyzed
       .map((row) => row.signal)
       .filter((s): s is Signal => Boolean(s));
     if (picked.length < 10) {
-      const relaxed = await analyzeUniverse(true);
+      const relaxedUniverse = selectActiveUniverse(market.listings, true);
+      const relaxed = await analyzeUniverse(relaxedUniverse, true);
       const seen = new Set(picked.map((s) => `${s.symbol}:${s.direction}`));
       for (const row of relaxed) {
         if (!row.signal) continue;
@@ -270,9 +325,10 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
     const signals = picked
       .sort(
         (a, b) =>
-          (b.confluence ?? b.confidence) - (a.confluence ?? a.confidence) ||
-          b.rr - a.rr ||
-          Math.abs(b.change24h) - Math.abs(a.change24h),
+          ((b.confluence ?? b.confidence) * 0.62 + (b.activityScore ?? 0) * 0.38) -
+            ((a.confluence ?? a.confidence) * 0.62 + (a.activityScore ?? 0) * 0.38) ||
+          (b.activityScore ?? 0) - (a.activityScore ?? 0) ||
+          b.rr - a.rr,
       )
       .slice(0, 10);
 

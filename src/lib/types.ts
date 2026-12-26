@@ -142,6 +142,13 @@ export type Signal = {
   origin?: string;
   candles?: Candle[];
   chartSource?: DataSource;
+  amount24?: number;
+  volume24?: number;
+  range24h?: number;
+  activityScore?: number;
+  highVolume?: boolean;
+  fastMover?: boolean;
+  volumeSurge?: boolean;
 };
 
 export type SignalEvent = {

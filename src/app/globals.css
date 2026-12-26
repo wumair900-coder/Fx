@@ -696,6 +696,28 @@ tr.clickable:hover td { background: var(--bg-hover); }
   margin-bottom: 12px;
 }
 
+.activity-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.activity-badge {
+  border: 1px solid rgba(61, 139, 253, 0.35);
+  color: #9ec1ff;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+}
+
+.activity-badge.hot {
+  border-color: rgba(240, 185, 11, 0.4);
+  color: var(--gold);
+}
+
 .calc-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

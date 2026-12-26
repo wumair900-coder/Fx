@@ -519,7 +519,7 @@ export default function Terminal({
               <div className="toolbar">
                 <div>
                   <h2>Top 10 Daily Signals</h2>
-                  <p>Highest-confluence long and short setups after liquidity, trend, momentum, and volume filters.</p>
+                  <p>High-volume, fast-moving MEXC Futures coins ranked by momentum, range, and technical confluence.</p>
                 </div>
                 <div className="controls">
                   <div className="tf">

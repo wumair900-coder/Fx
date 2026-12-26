@@ -94,8 +94,15 @@ export function analyzeCandles(input: {
   };
   const closed = closedCandles(input.candles, input.timeframe);
   if (closed.length < 210) return fail(`candles:${closed.length}`);
-  const minVolume = input.relaxed ? 3_000_000 : 4_000_000;
+  const minVolume = input.relaxed ? 2_000_000 : 5_000_000;
   if ((input.ticker.amount24 || 0) < minVolume) return fail("volume");
+  const move = Math.abs(input.ticker.riseFallRate || 0);
+  const dayRange =
+    input.ticker.lastPrice > 0
+      ? ((input.ticker.high24Price - input.ticker.lower24Price) / input.ticker.lastPrice) * 100
+      : 0;
+  if (!input.relaxed && move < 0.015 && dayRange < 2.4) return fail("slow");
+  if (input.relaxed && move < 0.008 && dayRange < 1.4) return fail("flat");
 
   const closes = closed.map((c) => c.close);
   const volumes = closed.map((c) => c.volume);

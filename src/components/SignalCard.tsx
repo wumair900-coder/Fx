@@ -3,7 +3,7 @@
 import { useState } from "react";
 import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
-import { copySignalText, formatChangePct, formatPct, formatPrice, formatTime } from "@/lib/format";
+import { copySignalText, formatChangePct, formatCompact, formatPct, formatPrice, formatTime } from "@/lib/format";
 import { statusLabel } from "@/lib/hits";
 import type { Signal, Timeframe } from "@/lib/types";
 
@@ -50,6 +50,13 @@ export default function SignalCard({
           <div className="pair">{signal.symbol.replace("_", "")}</div>
           <div className="num" style={{ color: "var(--muted)", fontSize: 12, marginTop: 3 }}>
             Live {formatPrice(price, signal.priceScale)} · {formatChangePct(signal.change24h)} · {signal.timeframe}
+          </div>
+          <div className="activity-row">
+            <span className="num">24h Vol ${formatCompact(signal.amount24 ?? 0)}</span>
+            <span className={`num ${signal.change24h >= 0 ? "up" : "down"}`}>Move {formatChangePct(signal.change24h)}</span>
+            {signal.highVolume ? <span className="activity-badge">High Volume</span> : null}
+            {signal.fastMover ? <span className="activity-badge hot">Fast Mover</span> : null}
+            {signal.volumeSurge ? <span className="activity-badge">Volume Surge</span> : null}
           </div>
         </div>
         <div style={{ textAlign: "right" }}>
