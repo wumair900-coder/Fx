@@ -1,4 +1,4 @@
-import { MIN_24H_VOLUME_USDT } from "../config/trading";
+import { getAppSettings, scannerRulesFromSettings } from "./settings";
 import { mapLimit, readCache, readDiskCache, withInflight, writeCache } from "./cache";
 import { analyzeCandles } from "./engine";
 import {
@@ -126,6 +126,7 @@ export async function analyzeSymbol(
   if (!detail || !ticker) {
     throw new Error(`Unknown MEXC futures contract ${symbol}`);
   }
+  const settings = await getAppSettings();
   const [klines, higher, book, deals] = await Promise.all([
     getKlines(symbol, timeframe, 280),
     getKlines(symbol, "4h", 120),
@@ -144,6 +145,7 @@ export async function analyzeSymbol(
     source,
     book,
     whales: summarizeWhaleFlow(deals),
+    rules: scannerRulesFromSettings(settings),
     relaxed,
   });
   if (signal) {
@@ -215,9 +217,9 @@ function activityScore(listing: Listing, maxAmount: number) {
   return Number((volumePart * 45 + movePart * 30 + rangePart * 25).toFixed(2));
 }
 
-function selectActiveUniverse(listings: Listing[], relaxed: boolean) {
+function selectActiveUniverse(listings: Listing[], relaxed: boolean, minVolume: number) {
   const liquid = [...listings].sort((a, b) => b.amount24 - a.amount24).slice(0, 80);
-  const floor = MIN_24H_VOLUME_USDT;
+  const floor = minVolume;
   const minMove = relaxed ? 0.012 : 0.02;
   const minRange = relaxed ? 1.6 : 2.8;
   let active = liquid.filter(
@@ -305,7 +307,8 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
 
   try {
     const market = await getMarketSnapshot("usdt");
-    const universe = selectActiveUniverse(market.listings, false);
+    const settings = await getAppSettings();
+    const universe = selectActiveUniverse(market.listings, false, settings.minVolume24hUsdt);
     const maxAmount = universe[0]?.amount24 || market.listings[0]?.amount24 || 1;
 
     const analyzeUniverse = async (listings: Listing[], relaxed: boolean) =>

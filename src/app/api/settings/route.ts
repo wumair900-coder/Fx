@@ -15,7 +15,7 @@ export async function PATCH(request: Request) {
   const gate = await requireOwner(request);
   if (gate.response) return gate.response;
   try {
-    const body = (await request.json()) as { defaultLeverage?: number; defaultFeePct?: number };
+    const body = (await request.json()) as Parameters<typeof updateAppSettings>[0];
     const settings = await updateAppSettings(body);
     return Response.json({ ok: true, settings });
   } catch (error) {

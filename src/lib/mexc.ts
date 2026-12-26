@@ -127,6 +127,7 @@ type KlinePayload = {
   high: number[];
   low: number[];
   vol: number[];
+  amount?: number[];
 };
 
 export async function getMinuteKlines(symbol: string, startSec: number, endSec = Math.floor(Date.now() / 1000)) {
@@ -182,6 +183,42 @@ export async function getKlines(symbol: string, timeframe: Timeframe, bars = 300
         Number.isFinite(c.close),
     );
   });
+}
+
+export async function getKlinesRange(symbol: string, timeframe: Timeframe, startSec: number, endSec: number) {
+  const step = TIMEFRAME_SECONDS[timeframe];
+  const chunk = 500 * step;
+  const byTime = new Map<number, Candle>();
+  let cursor = Math.floor(startSec);
+  const end = Math.floor(endSec);
+  while (cursor < end) {
+    const chunkEnd = Math.min(end, cursor + chunk);
+    const path = `/api/v1/contract/kline/${encodeURIComponent(symbol)}?interval=${MEXC_INTERVAL[timeframe]}&start=${cursor}&end=${chunkEnd}`;
+    const json = await fetchWithRetry<MexcEnvelope<KlinePayload>>(path);
+    const data = json?.data;
+    if (!data?.time?.length) {
+      cursor = chunkEnd;
+      continue;
+    }
+    for (let i = 0; i < data.time.length; i++) {
+      const candle: Candle = {
+        time: Number(data.time[i]),
+        open: Number(data.open[i]),
+        high: Number(data.high[i]),
+        low: Number(data.low[i]),
+        close: Number(data.close[i]),
+        volume: Number(data.vol[i]),
+        amount: Number(data.amount?.[i]),
+      };
+      if ([candle.time, candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) {
+        byTime.set(candle.time, candle);
+      }
+    }
+    cursor = chunkEnd;
+  }
+  const candles = [...byTime.values()].sort((a, b) => a.time - b.time);
+  if (!candles.length) throw new Error(`MEXC returned no historical candles for ${symbol} ${timeframe}`);
+  return candles;
 }
 
 export type OrderBookLevel = { price: number; volume: number };

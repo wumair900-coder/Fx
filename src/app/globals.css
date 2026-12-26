@@ -248,6 +248,72 @@ button.pill.auto-refresh {
   font-size: 10px;
 }
 
+.backtest-controls {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.backtest-controls label,
+.scanner-settings label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.backtest-controls input,
+.backtest-controls select,
+.scanner-settings input {
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.backtest-note {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 0 12px;
+}
+
+.backtest-cards {
+  display: none;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.backtest-trade {
+  padding: 12px;
+}
+
+.backtest-trade-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.backtest-trade p {
+  margin: 2px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.scanner-settings {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 820px) {
+  .scanner-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .fee-bar input {
   width: 72px;
   background: var(--bg-elev);
@@ -900,12 +966,14 @@ tr.clickable:hover td { background: var(--bg-hover); }
   .auth-controls { display: inline-flex; }
   .stat strong { font-size: 13px; }
   .table-wrap.listings-table,
-  .table-wrap.history-table { display: none; }
+  .table-wrap.history-table,
+  .table-wrap.backtest-table { display: none; }
+  .backtest-cards { display: grid; }
   .listing-cards, .history-cards { display: grid; }
   .calc-grid { grid-template-columns: 1fr 1fr; }
   .bottom-nav {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     position: fixed;
     left: 0;
     right: 0;
