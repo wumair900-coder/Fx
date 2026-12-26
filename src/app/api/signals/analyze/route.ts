@@ -1,11 +1,13 @@
+import { connection } from "next/server";
 import { analyzeSymbol } from "@/lib/market";
-import { persistSignals } from "@/lib/store";
+import { persistSignal } from "@/lib/store";
 import type { Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
+  await connection();
   try {
     const url = new URL(request.url);
     const symbol = (url.searchParams.get("symbol") || "").toUpperCase();
@@ -20,11 +22,30 @@ export async function GET(request: Request) {
       );
     }
     try {
-      await persistSignals([result.signal], "manual");
-    } catch {
-      // History persistence must not block live signal delivery.
+      const saved = await persistSignal(result.signal, "manual");
+      return Response.json({
+        ...result,
+        signal: {
+          ...result.signal,
+          ...saved,
+          candles: result.signal.candles,
+          chartSource: result.signal.chartSource,
+        },
+      });
+    } catch (error) {
+      const persistError = error instanceof Error ? error.message : "Failed to save analyzed signal";
+      console.error("[api/signals/analyze] persistence failed", persistError);
+      return Response.json(
+        {
+          error: persistError,
+          persistError,
+          signal: result.signal,
+          listing: result.listing,
+          meta: result.meta,
+        },
+        { status: 503 },
+      );
     }
-    return Response.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Analysis failed";
     return Response.json(

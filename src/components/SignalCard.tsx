@@ -3,8 +3,10 @@
 import { useState } from "react";
 import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
+import { tradingConfig } from "@/config/trading";
 import { copySignalText, formatChangePct, formatCompact, formatPct, formatPrice, formatTime } from "@/lib/format";
 import { statusLabel } from "@/lib/hits";
+import { estimateLiquidationPrice, leveragedPnlPct, slBeyondLiquidation, tradeOutcome } from "@/lib/risk";
 import type { Signal, Timeframe } from "@/lib/types";
 
 function progressPct(signal: Signal, price: number) {
@@ -33,9 +35,17 @@ export default function SignalCard({
   const [tf, setTf] = useState<Timeframe>(signal.timeframe);
   const [copied, setCopied] = useState(false);
   const price = signal.currentPrice ?? signal.lastPrice;
-  const pnl = signal.pnlPercent ?? 0;
+  const leverage = signal.leverage ?? tradingConfig.defaultLeverage;
+  const feePct = signal.feePct ?? tradingConfig.defaultFeePct;
+  const pnl =
+    signal.pnlPercent ??
+    leveragedPnlPct(signal.direction, signal.entry, signal.exitPrice ?? price, leverage, feePct);
+  const liquidation = signal.liquidationPrice ?? estimateLiquidationPrice(signal.direction, signal.entry, leverage);
+  const liquidationWarning = signal.slBeyondLiquidation ?? slBeyondLiquidation(signal.direction, signal.sl, liquidation);
   const status = statusLabel(signal.status);
+  const outcome = signal.outcome ?? tradeOutcome(signal.status);
   const marker = progressPct(signal, price);
+  const openedAt = signal.createdAt || signal.timestamp;
 
   async function copy() {
     await navigator.clipboard.writeText(copySignalText(signal));
@@ -69,12 +79,15 @@ export default function SignalCard({
           </div>
           <div className={`pnl-badge ${pnl >= 0 ? "up" : "down"}`}>
             {pnl >= 0 ? "+" : ""}
-            {pnl.toFixed(2)}% {status === "ACTIVE" ? "unrealized" : "PnL"}
+            {pnl.toFixed(2)}% {status === "ACTIVE" ? "unrealized 20x" : "net 20x"}
           </div>
         </div>
       </div>
       <div className="status-row">
         <span className={`status-badge status-${(signal.status || "ACTIVE").toLowerCase()}`}>{status}</span>
+        {outcome ? <span className={`status-badge ${outcome === "WIN" ? "status-tp3_hit" : "status-sl_hit"}`}>{outcome}</span> : null}
+        <span className="hit-time">Open {formatTime(openedAt)}</span>
+        {signal.closedAt ? <span className="hit-time">Close {formatTime(signal.closedAt)}</span> : null}
         {signal.tp1HitAt ? <span className="hit-time">TP1 {formatTime(signal.tp1HitAt)}</span> : null}
         {signal.tp2HitAt ? <span className="hit-time">TP2 {formatTime(signal.tp2HitAt)}</span> : null}
         {signal.tp3HitAt ? <span className="hit-time">TP3 {formatTime(signal.tp3HitAt)}</span> : null}
@@ -132,7 +145,20 @@ export default function SignalCard({
             {formatPrice(signal.tp3, signal.priceScale)} · {signal.rr.toFixed(2)}
           </strong>
         </div>
+        <div className="level">
+          <span>Live price</span>
+          <strong className="num">{formatPrice(price, signal.priceScale)}</strong>
+        </div>
+        <div className="level">
+          <span>Est. liquidation {leverage}x</span>
+          <strong className="num">{formatPrice(liquidation, signal.priceScale)}</strong>
+        </div>
       </div>
+      {liquidationWarning ? (
+        <div className="error-banner" style={{ marginTop: 10 }}>
+          Warning: SL is farther from entry than the estimated {leverage}x liquidation price. The position can be liquidated before the stop.
+        </div>
+      ) : null}
       <div className="confluence-box">
         <strong>Setup Confluence / Why This Signal</strong>
         <ul className="reasons">
@@ -155,7 +181,7 @@ export default function SignalCard({
       ) : null}
       <div className="card-actions">
         <span className="num" style={{ color: "var(--muted)", fontSize: 11 }}>
-          Lev {signal.leverageMin}–{signal.leverageMax}x · {formatTime(signal.timestamp)}
+          Lev {leverage}x · fee {feePct}% · {formatTime(openedAt)}
         </span>
         <div className="controls">
           <button className="btn" type="button" onClick={() => setOpen((v) => !v)}>

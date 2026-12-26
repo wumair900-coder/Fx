@@ -36,6 +36,9 @@ yarn-error.log*
 # local pglite data
 .pglite/
 
+# local database backup files
+/backups/
+
 # vercel local deploy metadata
 .vercel
 
