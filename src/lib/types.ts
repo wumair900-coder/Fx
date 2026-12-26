@@ -29,6 +29,7 @@ export type Candle = {
   low: number;
   close: number;
   volume: number;
+  amount?: number;
 };
 
 export type ContractDetail = {

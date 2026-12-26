@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
 import AuthControls, { type SessionUser } from "./AuthControls";
+import BacktestPanel from "./BacktestPanel";
 import InstallAppButton from "./InstallAppButton";
 import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
@@ -21,7 +22,7 @@ import { downloadText, historyToCsv } from "@/lib/vault";
 import type { HistorySummary, Listing, MarketOverview, Signal, SourceMeta, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
-type View = "signals" | "charts" | "listings" | "history" | "calculator";
+type View = "signals" | "charts" | "listings" | "history" | "backtest" | "calculator";
 type HistoryFilter = "all" | "active" | "tp" | "sl" | "LONG" | "SHORT";
 
 type HistorySignal = Signal & { status: string; createdAt: string };
@@ -94,6 +95,18 @@ export default function Terminal({
   const autoRefreshInFlight = useRef(false);
   const [session, setSession] = useState<SessionUser | null>(null);
   const [defaultLeverage, setDefaultLeverage] = useState("20");
+  const [scanner, setScanner] = useState({
+    minVolume24hUsdt: "5000000",
+    maxSpreadPct: "0.25",
+    minDepthUsdt: "25000",
+    momentum: "18",
+    trend: "18",
+    volume: "14",
+    volatility: "12",
+    liquidity: "14",
+    whaleFlow: "12",
+    higherTimeframe: "12",
+  });
   const [query, setQuery] = useState("");
   const [onlyNew, setOnlyNew] = useState(false);
   const [bias, setBias] = useState("");
@@ -333,11 +346,30 @@ export default function Terminal({
       .then((json) => setSession(json.user ?? null))
       .catch(() => setSession(null));
     fetch("/api/settings", { cache: "no-store" })
-      .then((r) => readJson<{ settings?: { defaultLeverage: number; defaultFeePct: number }; error?: string }>(r))
+      .then((r) => readJson<{ settings?: {
+        defaultLeverage: number;
+        defaultFeePct: number;
+        minVolume24hUsdt: number;
+        maxSpreadPct: number;
+        minDepthUsdt: number;
+        confluenceWeights: Record<string, number>;
+      }; error?: string }>(r))
       .then((json) => {
         if (!json.settings) return;
         setDefaultLeverage(String(json.settings.defaultLeverage));
         setFeePct(String(json.settings.defaultFeePct));
+        setScanner({
+          minVolume24hUsdt: String(json.settings.minVolume24hUsdt),
+          maxSpreadPct: String(json.settings.maxSpreadPct),
+          minDepthUsdt: String(json.settings.minDepthUsdt),
+          momentum: String(json.settings.confluenceWeights.momentum),
+          trend: String(json.settings.confluenceWeights.trend),
+          volume: String(json.settings.confluenceWeights.volume),
+          volatility: String(json.settings.confluenceWeights.volatility),
+          liquidity: String(json.settings.confluenceWeights.liquidity),
+          whaleFlow: String(json.settings.confluenceWeights.whaleFlow),
+          higherTimeframe: String(json.settings.confluenceWeights.higherTimeframe),
+        });
       })
       .catch(() => undefined);
   }, []);
@@ -595,6 +627,70 @@ export default function Terminal({
           </>
         ) : null}
       </div>
+      <section className="scanner-settings">
+        {(
+          [
+            ["minVolume24hUsdt", "Min 24h volume"],
+            ["maxSpreadPct", "Max spread %"],
+            ["minDepthUsdt", "Min depth USDT"],
+            ["momentum", "Weight momentum"],
+            ["trend", "Weight trend"],
+            ["volume", "Weight volume"],
+            ["volatility", "Weight volatility"],
+            ["liquidity", "Weight liquidity"],
+            ["whaleFlow", "Weight whale flow"],
+            ["higherTimeframe", "Weight 4h trend"],
+          ] as const
+        ).map(([key, label]) => (
+          <label key={key}>
+            {label}
+            <input
+              className="num"
+              value={scanner[key]}
+              readOnly={session?.role !== "owner"}
+              onChange={(event) => setScanner((prev) => ({ ...prev, [key]: event.target.value }))}
+            />
+          </label>
+        ))}
+        {session?.role === "owner" ? (
+          <button
+            className="btn"
+            type="button"
+            onClick={() => {
+              fetch("/api/settings", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  defaultLeverage: Number(defaultLeverage),
+                  defaultFeePct: Number(feePct),
+                  minVolume24hUsdt: Number(scanner.minVolume24hUsdt),
+                  maxSpreadPct: Number(scanner.maxSpreadPct),
+                  minDepthUsdt: Number(scanner.minDepthUsdt),
+                  confluenceWeights: {
+                    momentum: Number(scanner.momentum),
+                    trend: Number(scanner.trend),
+                    volume: Number(scanner.volume),
+                    volatility: Number(scanner.volatility),
+                    liquidity: Number(scanner.liquidity),
+                    whaleFlow: Number(scanner.whaleFlow),
+                    higherTimeframe: Number(scanner.higherTimeframe),
+                  },
+                }),
+              })
+                .then(async (res) => {
+                  const json = await readJson<{ error?: string }>(res);
+                  if (!res.ok) throw new Error(json.error || "Could not save scanner settings");
+                  setError(null);
+                })
+                .catch((err) => setError(err instanceof Error ? err.message : "Could not save scanner settings"));
+            }}
+          >
+            Save scanner settings
+          </button>
+        ) : (
+          <p className="backtest-note">Scanner settings are read-only unless the owner is signed in.</p>
+        )}
+      </section>
 
       <div className="workspace">
         <nav className="sidenav">
@@ -604,6 +700,7 @@ export default function Terminal({
               ["charts", "Charts"],
               ["listings", "Listings Explorer"],
               ["history", "Signal History"],
+              ["backtest", "Backtest (90d)"],
               ["calculator", "Risk Calculator"],
             ] as const
           ).map(([id, label]) => (
@@ -1030,6 +1127,8 @@ export default function Terminal({
             </>
           )}
 
+          {view === "backtest" && <BacktestPanel />}
+
           {view === "calculator" && (
             <>
               <div className="toolbar">
@@ -1119,6 +1218,7 @@ export default function Terminal({
             ["charts", "Charts"],
             ["listings", "Listings"],
             ["history", "History"],
+            ["backtest", "Backtest"],
           ] as const
         ).map(([id, label]) => (
           <button key={id} className={view === id ? "active" : ""} onClick={() => setView(id)} type="button">

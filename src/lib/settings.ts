@@ -1,46 +1,99 @@
-import { DEFAULT_FEE_PCT, DEFAULT_LEVERAGE, resolveFeePct } from "../config/trading";
+import {
+  CONFLUENCE_WEIGHTS,
+  DEFAULT_FEE_PCT,
+  DEFAULT_LEVERAGE,
+  MAX_SPREAD_PCT,
+  MIN_24H_VOLUME_USDT,
+  MIN_CONFLUENCE_SCORE,
+  MIN_ORDERBOOK_DEPTH_USDT,
+  resolveFeePct,
+} from "../config/trading";
 import { sql } from "./db";
+import type { FactorBreakdown } from "./engine";
 
 export type AppSettings = {
   defaultLeverage: number;
   defaultFeePct: number;
+  feePct: number;
+  minVolume24hUsdt: number;
+  maxSpreadPct: number;
+  minDepthUsdt: number;
+  confluenceWeights: FactorBreakdown;
 };
 
+const WEIGHT_KEYS = ["momentum", "trend", "volume", "volatility", "liquidity", "whaleFlow", "higherTimeframe"] as const;
+
+function readNumber(map: Map<string, string>, key: string, fallback: number) {
+  if (!map.has(key)) return fallback;
+  const value = Number(map.get(key));
+  return Number.isFinite(value) ? value : fallback;
+}
+
 export async function getAppSettings(): Promise<AppSettings> {
-  const rows = await sql<{ key: string; value: string }>(
-    `select key, value from app_settings where key in ('default_leverage', 'default_fee_pct')`,
-  );
+  const rows = await sql<{ key: string; value: string }>(`select key, value from app_settings`);
   const map = new Map(rows.map((row) => [row.key, row.value]));
-  const leverage = Number(map.get("default_leverage"));
-  const fee = map.has("default_fee_pct") ? Number(map.get("default_fee_pct")) : DEFAULT_FEE_PCT;
+  const weights = { ...CONFLUENCE_WEIGHTS } as FactorBreakdown;
+  for (const key of WEIGHT_KEYS) {
+    weights[key] = readNumber(map, `weight_${key}`, CONFLUENCE_WEIGHTS[key]);
+  }
+  const fee = resolveFeePct(readNumber(map, "default_fee_pct", DEFAULT_FEE_PCT));
   return {
-    defaultLeverage: Number.isFinite(leverage) && leverage > 0 ? leverage : DEFAULT_LEVERAGE,
-    defaultFeePct: resolveFeePct(Number.isFinite(fee) ? fee : DEFAULT_FEE_PCT),
+    defaultLeverage: readNumber(map, "default_leverage", DEFAULT_LEVERAGE) || DEFAULT_LEVERAGE,
+    defaultFeePct: fee,
+    feePct: fee,
+    minVolume24hUsdt: readNumber(map, "min_volume_24h_usdt", MIN_24H_VOLUME_USDT),
+    maxSpreadPct: readNumber(map, "max_spread_pct", MAX_SPREAD_PCT),
+    minDepthUsdt: readNumber(map, "min_depth_usdt", MIN_ORDERBOOK_DEPTH_USDT),
+    confluenceWeights: weights,
   };
 }
 
-export async function updateAppSettings(input: { defaultLeverage?: number; defaultFeePct?: number }) {
+async function saveSetting(key: string, value: string) {
+  await sql(
+    `insert into app_settings (key, value, updated_at) values ($1, $2, now())
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [key, value],
+  );
+}
+
+export async function updateAppSettings(input: Partial<AppSettings> & { confluenceWeights?: Partial<FactorBreakdown> }) {
   const current = await getAppSettings();
   const next: AppSettings = {
-    defaultLeverage:
-      input.defaultLeverage == null ? current.defaultLeverage : Number(input.defaultLeverage),
-    defaultFeePct: input.defaultFeePct == null ? current.defaultFeePct : Number(input.defaultFeePct),
+    defaultLeverage: input.defaultLeverage == null ? current.defaultLeverage : Number(input.defaultLeverage),
+    defaultFeePct: input.defaultFeePct == null && input.feePct == null ? current.defaultFeePct : Number(input.defaultFeePct ?? input.feePct),
+    feePct: 0,
+    minVolume24hUsdt: input.minVolume24hUsdt == null ? current.minVolume24hUsdt : Number(input.minVolume24hUsdt),
+    maxSpreadPct: input.maxSpreadPct == null ? current.maxSpreadPct : Number(input.maxSpreadPct),
+    minDepthUsdt: input.minDepthUsdt == null ? current.minDepthUsdt : Number(input.minDepthUsdt),
+    confluenceWeights: { ...current.confluenceWeights, ...(input.confluenceWeights ?? {}) },
   };
-  if (!Number.isFinite(next.defaultLeverage) || next.defaultLeverage <= 0) {
-    throw new Error("Default leverage must be greater than 0");
+  next.feePct = next.defaultFeePct;
+  if (!Number.isFinite(next.defaultLeverage) || next.defaultLeverage <= 0) throw new Error("Default leverage must be greater than 0");
+  if (!Number.isFinite(next.defaultFeePct) || next.defaultFeePct < 0) throw new Error("Default fee must be 0 or greater");
+  if (!Number.isFinite(next.minVolume24hUsdt) || next.minVolume24hUsdt < 0) throw new Error("Minimum 24h volume must be 0 or greater");
+  if (!Number.isFinite(next.maxSpreadPct) || next.maxSpreadPct <= 0) throw new Error("Max spread must be greater than 0");
+  if (!Number.isFinite(next.minDepthUsdt) || next.minDepthUsdt < 0) throw new Error("Minimum depth must be 0 or greater");
+  const weightTotal = WEIGHT_KEYS.reduce((sum, key) => sum + Number(next.confluenceWeights[key]), 0);
+  if (WEIGHT_KEYS.some((key) => !Number.isFinite(next.confluenceWeights[key]) || next.confluenceWeights[key] < 0)) {
+    throw new Error("Each confluence weight must be 0 or greater");
   }
-  if (!Number.isFinite(next.defaultFeePct) || next.defaultFeePct < 0) {
-    throw new Error("Default fee must be 0 or greater");
-  }
-  await sql(
-    `insert into app_settings (key, value, updated_at) values ('default_leverage', $1, now())
-     on conflict (key) do update set value = excluded.value, updated_at = now()`,
-    [String(next.defaultLeverage)],
-  );
-  await sql(
-    `insert into app_settings (key, value, updated_at) values ('default_fee_pct', $1, now())
-     on conflict (key) do update set value = excluded.value, updated_at = now()`,
-    [String(next.defaultFeePct)],
-  );
+  if (Math.abs(weightTotal - 100) > 0.001) throw new Error("Confluence weights must sum to 100");
+
+  await saveSetting("default_leverage", String(next.defaultLeverage));
+  await saveSetting("default_fee_pct", String(next.defaultFeePct));
+  await saveSetting("min_volume_24h_usdt", String(next.minVolume24hUsdt));
+  await saveSetting("max_spread_pct", String(next.maxSpreadPct));
+  await saveSetting("min_depth_usdt", String(next.minDepthUsdt));
+  for (const key of WEIGHT_KEYS) await saveSetting(`weight_${key}`, String(next.confluenceWeights[key]));
   return next;
+}
+
+export function scannerRulesFromSettings(settings: AppSettings) {
+  return {
+    minVolume24hUsdt: settings.minVolume24hUsdt,
+    maxSpreadPct: settings.maxSpreadPct,
+    minDepthUsdt: settings.minDepthUsdt,
+    minScore: MIN_CONFLUENCE_SCORE,
+    weights: settings.confluenceWeights,
+  };
 }

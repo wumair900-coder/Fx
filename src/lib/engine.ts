@@ -35,6 +35,24 @@ function pctMove(from: number, to: number) {
   return ((to - from) / from) * 100;
 }
 
+export type ScannerRules = {
+  minVolume24hUsdt: number;
+  maxSpreadPct: number;
+  minDepthUsdt: number;
+  minScore: number;
+  weights: FactorBreakdown;
+};
+
+export function defaultScannerRules(): ScannerRules {
+  return {
+    minVolume24hUsdt: MIN_24H_VOLUME_USDT,
+    maxSpreadPct: MAX_SPREAD_PCT,
+    minDepthUsdt: MIN_ORDERBOOK_DEPTH_USDT,
+    minScore: MIN_CONFLUENCE_SCORE,
+    weights: { ...CONFLUENCE_WEIGHTS },
+  };
+}
+
 export function closedCandles(candles: Candle[], timeframe: Timeframe, nowSec = Date.now() / 1000): Candle[] {
   if (!candles.length) return [];
   const last = candles[candles.length - 1];
@@ -67,8 +85,8 @@ export function levelsFromAtr(direction: Direction, entry: number, atrNow: numbe
   };
 }
 
-function higherTimeframeTrend(candles: Candle[]): Direction | null {
-  const closed = closedCandles(candles, "4h");
+function higherTimeframeTrend(candles: Candle[], asOfSec = Date.now() / 1000): Direction | null {
+  const closed = closedCandles(candles, "4h", asOfSec);
   if (closed.length < 60) return null;
   const closes = closed.map((c) => c.close);
   const ema20 = ema(closes, 20);
@@ -97,9 +115,11 @@ function scoreDirection(input: {
   adxNow: number;
   volumeRatio: number;
   atrNow: number;
-  book: OrderBookSnapshot;
-  whales: WhaleFlow;
+  book: OrderBookSnapshot | null;
+  whales: WhaleFlow | null;
   htf: Direction | null;
+  rules: ScannerRules;
+  historical: boolean;
 }): { score: number; factors: FactorBreakdown; reasons: string[]; tags: string[] } | null {
   const long = input.direction === "LONG";
   if (input.htf !== input.direction) return null;
@@ -150,25 +170,35 @@ function scoreDirection(input: {
       : `ATR ${atrPct.toFixed(2)}% without a fresh range break`,
   );
 
-  let liquidity = 20;
-  if (input.book.depthUsdt >= MIN_ORDERBOOK_DEPTH_USDT) liquidity += 40;
-  if (input.book.spreadPct <= MAX_SPREAD_PCT) liquidity += 40;
-  liquidity = clampScore(liquidity);
-  reasons.push(`Liquidity depth $${Math.round(input.book.depthUsdt).toLocaleString("en-US")} and spread ${input.book.spreadPct.toFixed(3)}%`);
+  let liquidity = 0;
+  if (!input.historical && input.book) {
+    liquidity = 20;
+    if (input.book.depthUsdt >= input.rules.minDepthUsdt) liquidity += 40;
+    if (input.book.spreadPct <= input.rules.maxSpreadPct) liquidity += 40;
+    liquidity = clampScore(liquidity);
+    reasons.push(`Liquidity depth $${Math.round(input.book.depthUsdt).toLocaleString("en-US")} and spread ${input.book.spreadPct.toFixed(3)}%`);
+  } else {
+    reasons.push("Historical order book depth is unavailable, so liquidity is excluded from this score");
+  }
 
-  const whaleAligned = long ? input.whales.netNotional > 0 : input.whales.netNotional < 0;
-  const largeAligned = long
-    ? input.whales.largeBuyNotional > input.whales.largeSellNotional
-    : input.whales.largeSellNotional > input.whales.largeBuyNotional;
-  let whaleFlow = 25;
-  if (whaleAligned) whaleFlow += 40;
-  if (largeAligned) whaleFlow += 25;
-  if (input.whales.largeDealRatio >= 0.08) whaleFlow += 10;
-  whaleFlow = clampScore(whaleFlow);
-  reasons.push(
-    `Whale flow net $${Math.round(input.whales.netNotional).toLocaleString("en-US")} with large-deal ratio ${(input.whales.largeDealRatio * 100).toFixed(1)}%`,
-  );
-  if (whaleAligned && largeAligned) tags.push(long ? "Whale Buy" : "Whale Sell");
+  let whaleFlow = 0;
+  if (!input.historical && input.whales) {
+    const whaleAligned = long ? input.whales.netNotional > 0 : input.whales.netNotional < 0;
+    const largeAligned = long
+      ? input.whales.largeBuyNotional > input.whales.largeSellNotional
+      : input.whales.largeSellNotional > input.whales.largeBuyNotional;
+    whaleFlow = 25;
+    if (whaleAligned) whaleFlow += 40;
+    if (largeAligned) whaleFlow += 25;
+    if (input.whales.largeDealRatio >= 0.08) whaleFlow += 10;
+    whaleFlow = clampScore(whaleFlow);
+    reasons.push(
+      `Whale flow net $${Math.round(input.whales.netNotional).toLocaleString("en-US")} with large-deal ratio ${(input.whales.largeDealRatio * 100).toFixed(1)}%`,
+    );
+    if (whaleAligned && largeAligned) tags.push(long ? "Whale Buy" : "Whale Sell");
+  } else {
+    reasons.push("Historical deal flow is unavailable, so whale flow is excluded from this score");
+  }
 
   const higherTimeframe = input.htf === input.direction ? 100 : 0;
   reasons.push(`4h closed-candle trend matches ${input.direction}`);
@@ -182,16 +212,19 @@ function scoreDirection(input: {
     whaleFlow,
     higherTimeframe,
   };
-  const weightTotal = confluenceWeightTotal() || 100;
+  const weights = input.rules.weights;
+  const weightTotal = input.historical
+    ? weights.momentum + weights.trend + weights.volume + weights.volatility + weights.higherTimeframe
+    : weights.momentum + weights.trend + weights.volume + weights.volatility + weights.liquidity + weights.whaleFlow + weights.higherTimeframe;
   const score = Math.round(
-    (factors.momentum * CONFLUENCE_WEIGHTS.momentum +
-      factors.trend * CONFLUENCE_WEIGHTS.trend +
-      factors.volume * CONFLUENCE_WEIGHTS.volume +
-      factors.volatility * CONFLUENCE_WEIGHTS.volatility +
-      factors.liquidity * CONFLUENCE_WEIGHTS.liquidity +
-      factors.whaleFlow * CONFLUENCE_WEIGHTS.whaleFlow +
-      factors.higherTimeframe * CONFLUENCE_WEIGHTS.higherTimeframe) /
-      weightTotal,
+    (factors.momentum * weights.momentum +
+      factors.trend * weights.trend +
+      factors.volume * weights.volume +
+      factors.volatility * weights.volatility +
+      (input.historical ? 0 : factors.liquidity * weights.liquidity) +
+      (input.historical ? 0 : factors.whaleFlow * weights.whaleFlow) +
+      factors.higherTimeframe * weights.higherTimeframe) /
+      (weightTotal || 100),
   );
   return { score: clampScore(score), factors, reasons, tags };
 }
@@ -205,8 +238,11 @@ export function analyzeCandles(input: {
   detail: ContractDetail;
   timeframe: Timeframe;
   source: DataSource;
-  book: OrderBookSnapshot;
-  whales: WhaleFlow;
+  book?: OrderBookSnapshot | null;
+  whales?: WhaleFlow | null;
+  rules?: ScannerRules;
+  historicalBacktest?: boolean;
+  asOfSec?: number;
   relaxed?: boolean;
   debug?: (reason: string) => void;
 }): Signal | null {
@@ -214,11 +250,17 @@ export function analyzeCandles(input: {
     input.debug?.(reason);
     return null;
   };
-  const closed = closedCandles(input.candles, input.timeframe);
+  const rules = input.rules ?? defaultScannerRules();
+  const historical = Boolean(input.historicalBacktest);
+  const asOfSec = input.asOfSec ?? Date.now() / 1000;
+  const closed = closedCandles(input.candles, input.timeframe, asOfSec);
   if (closed.length < 210) return fail(`candles:${closed.length}`);
-  if ((input.ticker.amount24 || 0) < MIN_24H_VOLUME_USDT) return fail("volume");
-  if (input.book.spreadPct > MAX_SPREAD_PCT) return fail(`spread:${input.book.spreadPct.toFixed(3)}`);
-  if (input.book.depthUsdt < MIN_ORDERBOOK_DEPTH_USDT) return fail(`depth:${Math.round(input.book.depthUsdt)}`);
+  if ((input.ticker.amount24 || 0) < rules.minVolume24hUsdt) return fail("volume");
+  if (!historical) {
+    if (!input.book || !input.whales) return fail("microstructure");
+    if (input.book.spreadPct > rules.maxSpreadPct) return fail(`spread:${input.book.spreadPct.toFixed(3)}`);
+    if (input.book.depthUsdt < rules.minDepthUsdt) return fail(`depth:${Math.round(input.book.depthUsdt)}`);
+  }
 
   const closes = closed.map((c) => c.close);
   const volumes = closed.map((c) => c.volume);
@@ -236,7 +278,7 @@ export function analyzeCandles(input: {
   const needed = [ema20[i], ema50[i], ema200[i], rsi14[i], macdSet.line[i], macdSet.signal[i], macdSet.hist[i], atr14[i], adx14[i], roc10[i], price];
   if (!needed.every(Number.isFinite) || atr14[i] <= 0 || price <= 0) return fail("indicators");
 
-  const htf = higherTimeframeTrend(input.higherTimeframeCandles);
+  const htf = higherTimeframeTrend(input.higherTimeframeCandles, asOfSec);
   if (!htf) return fail("htf-flat");
 
   const volumeRatio = volSma[i] > 0 ? volumes[i] / volSma[i] : 1;
@@ -256,9 +298,11 @@ export function analyzeCandles(input: {
     adxNow: adx14[i],
     volumeRatio,
     atrNow: atr14[i],
-    book: input.book,
-    whales: input.whales,
+    book: input.book ?? null,
+    whales: input.whales ?? null,
     htf,
+    rules,
+    historical,
   };
   const longEval = scoreDirection({ ...shared, direction: "LONG" });
   const shortEval = scoreDirection({ ...shared, direction: "SHORT" });
@@ -269,7 +313,7 @@ export function analyzeCandles(input: {
         ? { direction: "SHORT" as const, eval: shortEval }
         : null;
   if (!chosen) return fail(htf === "LONG" ? "against-4h-short" : "against-4h-long");
-  const grade = gradeForScore(chosen.eval.score);
+  const grade = chosen.eval.score >= 85 ? "A+" : chosen.eval.score >= rules.minScore ? "A" : null;
   if (!grade) return fail(`score:${chosen.eval.score}`);
 
   const scale = input.detail.priceScale ?? 4;
