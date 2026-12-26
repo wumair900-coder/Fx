@@ -51,7 +51,10 @@ export default function InstallAppButton() {
       {open ? (
         <div className="install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title">
           <div className="install-card">
-            <h2 id="install-title">Install UMAIR_FX</h2>
+            <div className="install-brand">
+              <img className="brand-logo" src="/logo.png" alt="UMAIR_FX" width={40} height={40} />
+              <h2 id="install-title">Install UMAIR_FX</h2>
+            </div>
             <p>
               On Android Chrome, use the browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.
               On iPhone Safari, tap Share, then <strong>Add to Home Screen</strong>.

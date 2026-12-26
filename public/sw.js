@@ -1,5 +1,5 @@
-const CACHE = "umair-fx-shell-v1";
-const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
+const CACHE = "umair-fx-shell-v2";
+const SHELL = ["/", "/manifest.webmanifest", "/logo.png", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -28,7 +28,7 @@ self.addEventListener("fetch", (event) => {
     fetch(request)
       .then((response) => {
         const copy = response.clone();
-        if (response.ok && (url.pathname === "/" || url.pathname.startsWith("/icons/") || url.pathname.startsWith("/_next/static/"))) {
+        if (response.ok && (url.pathname === "/" || url.pathname === "/logo.png" || url.pathname.startsWith("/icons/") || url.pathname.startsWith("/_next/static/"))) {
           caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => undefined);
         }
         return response;

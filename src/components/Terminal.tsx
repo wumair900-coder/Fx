@@ -352,7 +352,7 @@ export default function Terminal({
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-mark">UFX</div>
+          <img className="brand-logo" src="/logo.png" alt="UMAIR_FX" width={36} height={36} />
           <div>
             <h1>UMAIR_FX</h1>
             <p>MEXC Futures · live contract data · candle-close signals</p>
@@ -868,6 +868,7 @@ export default function Terminal({
           )}
 
           <p className="disclaimer">
+            <img className="footer-logo" src="/logo.png" alt="UMAIR_FX" width={22} height={22} />
             UMAIR_FX signals are automated technical analysis of public MEXC Futures market data for informational purposes only
             and are not financial advice. Futures trading involves substantial risk of loss. Always verify live prices on
             MEXC before acting. Data status is labeled Live, Cached, or Fallback and is never silently replaced with
