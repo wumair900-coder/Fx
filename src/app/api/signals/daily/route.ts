@@ -14,13 +14,11 @@ export async function GET(request: Request) {
     const force = url.searchParams.get("refresh") === "1";
     const result = await scanDailySignals(timeframe, force);
     if (!result.signals.length) {
-      return Response.json(
-        {
-          ...result,
-          error: "Daily scan returned no MEXC candle signals",
-        },
-        { status: 503 },
-      );
+      return Response.json({
+        ...result,
+        signals: [],
+        message: "No pair scored 75 or higher on this scan",
+      });
     }
     ensureTracker();
     let signals = result.signals;

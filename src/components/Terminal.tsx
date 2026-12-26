@@ -134,12 +134,18 @@ export default function Terminal({
           meta?: SourceMeta;
         }>(res);
         const nextSignals = json.signals || [];
-        if (!res.ok || !nextSignals.length) {
+        if (!res.ok) {
           if (signalsRef.current.length) {
             if (!silent) setError(json.error || "Live refresh failed; showing the last available signals");
             return;
           }
           throw new Error(json.error || "Signal scan failed");
+        }
+        if (!nextSignals.length) {
+          signalsRef.current = [];
+          setSignals([]);
+          if (!silent) setError(null);
+          return;
         }
         const mergedSignals = nextSignals.map((signal) => {
           const previous = signalsRef.current.find((item) => item.id === signal.id);
@@ -453,7 +459,7 @@ export default function Terminal({
           <img className="brand-logo" src="/logo.png" alt="UMAIR_FX" width={36} height={36} />
           <div>
             <h1>UMAIR_FX</h1>
-            <p>MEXC Futures · live contract data · candle-close signals</p>
+            <p className="paper-notice">Paper Trading Only — Signals are not guaranteed</p>
           </div>
         </div>
         <div className="top-meta">
@@ -615,8 +621,8 @@ export default function Terminal({
             <>
               <div className="toolbar">
                 <div>
-                  <h2>Top 10 Daily Signals</h2>
-                  <p>High-volume, fast-moving MEXC Futures coins ranked by momentum, range, and technical confluence.</p>
+                  <h2>Daily Signals</h2>
+                  <p>Only pairs scoring 75 or higher are shown. A+ is 85+, A is 75–84. The bar is not lowered.</p>
                 </div>
                 <div className="controls">
                   <div className="tf">
@@ -633,7 +639,7 @@ export default function Terminal({
               </div>
               {loading && !signals.length ? <div className="loading">Scanning liquid MEXC USDT-M perpetuals…</div> : null}
               {!loading && !signals.length ? (
-                <div className="empty">No daily signals are available yet. Rescan after MEXC candle data loads.</div>
+                <div className="empty">No pair scored 75 or higher on this scan. The bar is not lowered and no signal is invented.</div>
               ) : null}
               <div className="grid-signals">
                 {signals.map((signal) => (

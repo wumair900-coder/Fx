@@ -15,6 +15,27 @@ export const DEFAULT_FEE_PCT = envNumber("DEFAULT_FEE_PCT", 0.1, true);
 export const DB_SAVE_RETRIES = 3;
 export const DB_SAVE_BACKOFF_MS = [250, 750, 1500] as const;
 
+export const MIN_24H_VOLUME_USDT = envNumber("MIN_24H_VOLUME_USDT", 5_000_000);
+export const MAX_SPREAD_PCT = envNumber("MAX_SPREAD_PCT", 0.25);
+export const MIN_ORDERBOOK_DEPTH_USDT = envNumber("MIN_ORDERBOOK_DEPTH_USDT", 25_000);
+export const MIN_CONFLUENCE_SCORE = 75;
+export const SL_ATR_MULTIPLIER = 1.5;
+export const TP_R_MULTIPLES = [1, 2, 3] as const;
+
+export const CONFLUENCE_WEIGHTS = {
+  momentum: 18,
+  trend: 18,
+  volume: 14,
+  volatility: 12,
+  liquidity: 14,
+  whaleFlow: 12,
+  higherTimeframe: 12,
+} as const;
+
+export function confluenceWeightTotal() {
+  return Object.values(CONFLUENCE_WEIGHTS).reduce((sum, value) => sum + value, 0);
+}
+
 export function resolveFeePct(value?: number | string | null) {
   if (value == null || value === "") return DEFAULT_FEE_PCT;
   const fee = Number(value);

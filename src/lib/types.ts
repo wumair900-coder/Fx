@@ -122,6 +122,18 @@ export type Signal = {
   lastCheckedAt?: string | null;
   result?: "WIN" | "LOSS" | null;
   reasons: string[];
+  tags?: string[];
+  score?: number;
+  riskReward?: string;
+  factorBreakdown?: {
+    momentum: number;
+    trend: number;
+    volume: number;
+    volatility: number;
+    liquidity: number;
+    whaleFlow: number;
+    higherTimeframe: number;
+  };
   indicators: {
     ema9: number;
     ema21: number;

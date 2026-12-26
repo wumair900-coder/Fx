@@ -1,6 +1,16 @@
+import { MIN_24H_VOLUME_USDT } from "../config/trading";
 import { mapLimit, readCache, readDiskCache, withInflight, writeCache } from "./cache";
 import { analyzeCandles } from "./engine";
-import { getContractDetails, getKlines, getTickers, isActiveContract, isActiveUsdtPerpetual } from "./mexc";
+import {
+  getContractDetails,
+  getKlines,
+  getOrderBook,
+  getRecentDeals,
+  getTickers,
+  isActiveContract,
+  isActiveUsdtPerpetual,
+  summarizeWhaleFlow,
+} from "./mexc";
 import type {
   ContractDetail,
   DataSource,
@@ -116,16 +126,24 @@ export async function analyzeSymbol(
   if (!detail || !ticker) {
     throw new Error(`Unknown MEXC futures contract ${symbol}`);
   }
-  const klines = await getKlines(symbol, timeframe, 280);
-  const source = worseSource(market.meta.source, klines.meta.source);
+  const [klines, higher, book, deals] = await Promise.all([
+    getKlines(symbol, timeframe, 280),
+    getKlines(symbol, "4h", 120),
+    getOrderBook(symbol),
+    getRecentDeals(symbol),
+  ]);
+  const source = worseSource(worseSource(market.meta.source, klines.meta.source), higher.meta.source);
   const signal = analyzeCandles({
     symbol,
     displayName: detail.displayNameEn || symbol,
     candles: klines.data,
+    higherTimeframeCandles: higher.data,
     ticker,
     detail,
     timeframe,
     source,
+    book,
+    whales: summarizeWhaleFlow(deals),
     relaxed,
   });
   if (signal) {
@@ -182,7 +200,7 @@ export async function attachBiases(listings: Listing[], timeframe: Timeframe, li
 type DailyPayload = { signals: Signal[]; meta: SourceMeta; scanned: number; overview: MarketOverview };
 
 function dailyCacheKey(timeframe: Timeframe) {
-  return `daily:v6:${timeframe}`;
+  return `daily:v7:${timeframe}`;
 }
 
 function rangePct(listing: Listing) {
@@ -199,7 +217,7 @@ function activityScore(listing: Listing, maxAmount: number) {
 
 function selectActiveUniverse(listings: Listing[], relaxed: boolean) {
   const liquid = [...listings].sort((a, b) => b.amount24 - a.amount24).slice(0, 80);
-  const floor = relaxed ? 2_000_000 : 5_000_000;
+  const floor = MIN_24H_VOLUME_USDT;
   const minMove = relaxed ? 0.012 : 0.02;
   const minRange = relaxed ? 1.6 : 2.8;
   let active = liquid.filter(
@@ -299,27 +317,20 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
             listing,
             signal: result.signal ? withActivity(result.signal, listing, maxAmount) : null,
           };
-        } catch {
+        } catch (error) {
+          const message = error instanceof Error ? error.message : `Scan failed for ${listing.symbol}`;
+          scanErrors.push(`${listing.symbol}: ${message}`);
           return { signal: null, meta: market.meta, listing };
         }
       });
 
-    let analyzed = await analyzeUniverse(universe, false);
+    const scanErrors: string[] = [];
+    const analyzed = await analyzeUniverse(universe, false);
     const picked = analyzed
       .map((row) => row.signal)
-      .filter((s): s is Signal => Boolean(s));
-    if (picked.length < 10) {
-      const relaxedUniverse = selectActiveUniverse(market.listings, true);
-      const relaxed = await analyzeUniverse(relaxedUniverse, true);
-      const seen = new Set(picked.map((s) => `${s.symbol}:${s.direction}`));
-      for (const row of relaxed) {
-        if (!row.signal) continue;
-        const key = `${row.signal.symbol}:${row.signal.direction}`;
-        if (seen.has(key)) continue;
-        picked.push(row.signal);
-        seen.add(key);
-      }
-      analyzed = [...analyzed, ...relaxed];
+      .filter((s): s is Signal => s != null && (s.score ?? s.confidence) >= 75);
+    if (!picked.length && scanErrors.length === analyzed.length && analyzed.length > 0) {
+      throw new Error(scanErrors[0]);
     }
 
     const signals = picked
@@ -340,20 +351,13 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
       source: force && source === "cached" ? market.meta.source : source,
       fetchedAt: new Date().toISOString(),
       stale: source !== "live",
-      error: market.meta.error,
+      error: market.meta.error || (scanErrors.length ? scanErrors.slice(0, 3).join("; ") : null),
       live: source === "live",
     };
     const payload = { signals, meta, scanned: universe.length, overview: market.overview };
-    if (signals.length) {
-      writeCache(cacheKey, payload, 90_000);
-      return payload;
-    }
-    const fallback = await readDailyFallback(cacheKey, "Daily scan returned no MEXC candle signals");
-    return fallback ?? payload;
+    writeCache(cacheKey, payload, 90_000);
+    return payload;
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Daily scan failed";
-    const fallback = await readDailyFallback(cacheKey, message);
-    if (fallback) return fallback;
-    throw error;
+    throw error instanceof Error ? error : new Error("Daily scan failed");
   }
 }

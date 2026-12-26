@@ -47,6 +47,10 @@ export type SignalRow = {
   price_scale: number | null;
   grade: Signal["grade"] | null;
   confluence: number | null;
+  score: number | null;
+  tags: string[] | string | null;
+  risk_reward: string | null;
+  factor_breakdown: Signal["factorBreakdown"] | string | null;
   tp1_hit_at: string | Date | null;
   tp2_hit_at: string | Date | null;
   tp3_hit_at: string | Date | null;
@@ -170,7 +174,11 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
     source: (row.source as Signal["source"]) || "cached",
     status,
     grade: row.grade ?? undefined,
-    confluence: row.confluence ?? Number(row.confidence),
+    confluence: row.score ?? row.confluence ?? Number(row.confidence),
+    score: row.score ?? row.confluence ?? Number(row.confidence),
+    tags: parseJson(row.tags, []),
+    riskReward: row.risk_reward ?? undefined,
+    factorBreakdown: row.factor_breakdown ? parseJson(row.factor_breakdown, undefined as Signal["factorBreakdown"]) : undefined,
     hitPrice: row.hit_price == null ? null : Number(row.hit_price),
     closePrice,
     exitPrice: closePrice,
@@ -205,6 +213,14 @@ export function overlayPersistedSignal(live: Signal, saved: HistorySignal): Sign
     tp3Pct: saved.tp3Pct,
     slPct: saved.slPct,
     rr: saved.rr,
+    score: saved.score,
+    tags: saved.tags,
+    riskReward: saved.riskReward,
+    factorBreakdown: saved.factorBreakdown,
+    reasons: saved.reasons?.length ? saved.reasons : live.reasons,
+    grade: saved.grade ?? live.grade,
+    confidence: saved.confidence,
+    confluence: saved.confluence,
     leverage: saved.leverage,
     leverageMin: saved.leverageMin,
     leverageMax: saved.leverageMax,
@@ -385,11 +401,11 @@ async function insertSignalRow(signal: Signal, origin: "daily" | "manual", creat
       leverage, leverage_min, leverage_max, liquidation_price, sl_beyond_liquidation,
       reasons, indicators, status, last_price, current_price, source, origin, day_key,
       price_scale, grade, confluence, pnl_percent, leveraged_pnl, created_at, updated_at,
-      candle_time, last_checked_at, fee_pct, owner_user_id
+      candle_time, last_checked_at, fee_pct, owner_user_id, score, tags, risk_reward, factor_breakdown
     ) values (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,
       $27::jsonb,$28::jsonb,'ACTIVE',$29,$30,$31,$32,$33,$34,$35,$36,0,0,$37,$37,
-      $38,$37,$39,$40
+      $38,$37,$39,$40,$41,$42::jsonb,$43,$44::jsonb
     )
     returning id`,
     [
@@ -433,6 +449,10 @@ async function insertSignalRow(signal: Signal, origin: "daily" | "manual", creat
       decorated.candleTime ?? Math.floor(new Date(createdAt).getTime() / 1000),
       DEFAULT_FEE_PCT,
       await currentOwnerId(),
+      decorated.score ?? decorated.confidence,
+      JSON.stringify(decorated.tags ?? []),
+      decorated.riskReward ?? null,
+      JSON.stringify(decorated.factorBreakdown ?? {}),
     ],
   );
   if (!inserted[0]?.id) {

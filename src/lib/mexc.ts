@@ -184,6 +184,136 @@ export async function getKlines(symbol: string, timeframe: Timeframe, bars = 300
   });
 }
 
+export type OrderBookLevel = { price: number; volume: number };
+
+export type OrderBookSnapshot = {
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+  bestBid: number;
+  bestAsk: number;
+  spreadPct: number;
+  depthUsdt: number;
+};
+
+export type DealPrint = {
+  price: number;
+  volume: number;
+  side: "buy" | "sell";
+  notional: number;
+  time: number;
+};
+
+export type WhaleFlow = {
+  buyNotional: number;
+  sellNotional: number;
+  netNotional: number;
+  largeDealRatio: number;
+  largeBuyNotional: number;
+  largeSellNotional: number;
+};
+
+function parseBookSide(raw: unknown): OrderBookLevel[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((level) => {
+      if (Array.isArray(level)) return { price: Number(level[0]), volume: Number(level[1]) };
+      if (level && typeof level === "object") {
+        const row = level as { price?: unknown; p?: unknown; vol?: unknown; v?: unknown; quantity?: unknown };
+        return { price: Number(row.price ?? row.p), volume: Number(row.vol ?? row.v ?? row.quantity) };
+      }
+      return { price: Number.NaN, volume: Number.NaN };
+    })
+    .filter((level) => Number.isFinite(level.price) && level.price > 0 && Number.isFinite(level.volume) && level.volume > 0);
+}
+
+export async function getOrderBook(symbol: string, contractSize = 1): Promise<OrderBookSnapshot> {
+  const key = `depth:${symbol}`;
+  const loaded = await loadCached(key, 4_000, async () => {
+    const json = await fetchWithRetry<MexcEnvelope<{ bids?: unknown; asks?: unknown; data?: { bids?: unknown; asks?: unknown } }>>(
+      `/api/v1/contract/depth/${encodeURIComponent(symbol)}`,
+    );
+    const book = json?.data;
+    const bids = parseBookSide(book?.bids ?? book?.data?.bids);
+    const asks = parseBookSide(book?.asks ?? book?.data?.asks);
+    if (!bids.length || !asks.length) {
+      throw new Error(`MEXC depth returned no bid/ask levels for ${symbol}`);
+    }
+    return { bids, asks };
+  });
+  const bids = loaded.data.bids;
+  const asks = loaded.data.asks;
+  const bestBid = bids[0].price;
+  const bestAsk = asks[0].price;
+  const mid = (bestBid + bestAsk) / 2;
+  if (!(mid > 0) || bestAsk < bestBid) {
+    throw new Error(`MEXC depth returned an invalid spread for ${symbol}`);
+  }
+  const size = contractSize > 0 ? contractSize : 1;
+  const depthUsdt =
+    bids.slice(0, 10).reduce((sum, level) => sum + level.price * level.volume * size, 0) +
+    asks.slice(0, 10).reduce((sum, level) => sum + level.price * level.volume * size, 0);
+  return {
+    bids,
+    asks,
+    bestBid,
+    bestAsk,
+    spreadPct: ((bestAsk - bestBid) / mid) * 100,
+    depthUsdt,
+  };
+}
+
+export async function getRecentDeals(symbol: string): Promise<DealPrint[]> {
+  const key = `deals:${symbol}`;
+  const loaded = await loadCached(key, 4_000, async () => {
+    const json = await fetchWithRetry<MexcEnvelope<Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }>>(
+      `/api/v1/contract/deals/${encodeURIComponent(symbol)}`,
+    );
+    const rows = Array.isArray(json?.data) ? json.data : Array.isArray(json?.data?.data) ? json.data.data : null;
+    if (!rows?.length) throw new Error(`MEXC deals returned no prints for ${symbol}`);
+    return rows
+      .map((row) => {
+        const price = Number(row.p ?? row.price);
+        const volume = Number(row.v ?? row.vol ?? row.quantity);
+        const sideRaw = row.T ?? row.side ?? row.S;
+        const side: "buy" | "sell" = sideRaw === 1 || sideRaw === "1" || sideRaw === "buy" || sideRaw === "BUY" ? "buy" : "sell";
+        const time = Number(row.t ?? row.time ?? 0);
+        return { price, volume, side, notional: price * volume, time };
+      })
+      .filter((deal) => Number.isFinite(deal.price) && deal.price > 0 && Number.isFinite(deal.volume) && deal.volume > 0);
+  });
+  if (!loaded.data.length) throw new Error(`MEXC deals returned no usable prints for ${symbol}`);
+  return loaded.data;
+}
+
+export function summarizeWhaleFlow(deals: DealPrint[], contractSize = 1): WhaleFlow {
+  const size = contractSize > 0 ? contractSize : 1;
+  const notionals = deals.map((deal) => deal.notional * size).sort((a, b) => a - b);
+  const cutoff = notionals[Math.floor(notionals.length * 0.9)] ?? notionals[notionals.length - 1] ?? 0;
+  let buyNotional = 0;
+  let sellNotional = 0;
+  let largeBuyNotional = 0;
+  let largeSellNotional = 0;
+  let largeCount = 0;
+  for (const deal of deals) {
+    const notional = deal.notional * size;
+    if (deal.side === "buy") buyNotional += notional;
+    else sellNotional += notional;
+    if (notional >= cutoff && cutoff > 0) {
+      largeCount += 1;
+      if (deal.side === "buy") largeBuyNotional += notional;
+      else largeSellNotional += notional;
+    }
+  }
+  return {
+    buyNotional,
+    sellNotional,
+    netNotional: buyNotional - sellNotional,
+    largeDealRatio: deals.length ? largeCount / deals.length : 0,
+    largeBuyNotional,
+    largeSellNotional,
+  };
+}
+
 export function isActiveUsdtPerpetual(detail: ContractDetail) {
   return (
     detail.state === 0 &&

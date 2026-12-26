@@ -86,6 +86,69 @@ export function atr(candles: Candle[], period = 14): number[] {
   return out;
 }
 
+export function adx(candles: Candle[], period = 14): number[] {
+  const out = new Array<number>(candles.length).fill(Number.NaN);
+  if (candles.length <= period * 2) return out;
+  const plusDM: number[] = [0];
+  const minusDM: number[] = [0];
+  const tr: number[] = [candles[0].high - candles[0].low];
+  for (let i = 1; i < candles.length; i++) {
+    const up = candles[i].high - candles[i - 1].high;
+    const down = candles[i - 1].low - candles[i].low;
+    plusDM.push(up > down && up > 0 ? up : 0);
+    minusDM.push(down > up && down > 0 ? down : 0);
+    const prevClose = candles[i - 1].close;
+    tr.push(Math.max(candles[i].high - candles[i].low, Math.abs(candles[i].high - prevClose), Math.abs(candles[i].low - prevClose)));
+  }
+  let trSmooth = 0;
+  let plusSmooth = 0;
+  let minusSmooth = 0;
+  for (let i = 1; i <= period; i++) {
+    trSmooth += tr[i];
+    plusSmooth += plusDM[i];
+    minusSmooth += minusDM[i];
+  }
+  const dx: number[] = new Array(candles.length).fill(Number.NaN);
+  const writeDx = (index: number) => {
+    const plusDI = trSmooth === 0 ? 0 : (100 * plusSmooth) / trSmooth;
+    const minusDI = trSmooth === 0 ? 0 : (100 * minusSmooth) / trSmooth;
+    const denom = plusDI + minusDI;
+    dx[index] = denom === 0 ? 0 : (100 * Math.abs(plusDI - minusDI)) / denom;
+  };
+  writeDx(period);
+  for (let i = period + 1; i < candles.length; i++) {
+    trSmooth = trSmooth - trSmooth / period + tr[i];
+    plusSmooth = plusSmooth - plusSmooth / period + plusDM[i];
+    minusSmooth = minusSmooth - minusSmooth / period + minusDM[i];
+    writeDx(i);
+  }
+  let adxValue = 0;
+  let counted = 0;
+  for (let i = period; i < period * 2; i++) {
+    if (!Number.isFinite(dx[i])) continue;
+    adxValue += dx[i];
+    counted += 1;
+  }
+  if (counted === period) {
+    adxValue /= period;
+    out[period * 2 - 1] = adxValue;
+    for (let i = period * 2; i < candles.length; i++) {
+      adxValue = (adxValue * (period - 1) + dx[i]) / period;
+      out[i] = adxValue;
+    }
+  }
+  return out;
+}
+
+export function roc(closes: number[], period = 10): number[] {
+  const out = new Array<number>(closes.length).fill(Number.NaN);
+  for (let i = period; i < closes.length; i++) {
+    const prev = closes[i - period];
+    out[i] = prev ? ((closes[i] - prev) / prev) * 100 : Number.NaN;
+  }
+  return out;
+}
+
 export function sma(values: number[], period: number): number[] {
   const out = new Array<number>(values.length).fill(Number.NaN);
   let sum = 0;

@@ -935,6 +935,7 @@ tr.clickable:hover td { background: var(--bg-hover); }
   }
   .chart-trade-times { font-size: 11px; }
   .brand p { display: none; }
+  .brand p.paper-notice { display: block; font-size: 10px; }
   .brand h1 { font-size: 12px; letter-spacing: 0.03em; }
   .top-meta { gap: 6px; }
   .pill { padding: 3px 8px; font-size: 10px; }

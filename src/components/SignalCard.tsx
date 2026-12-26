@@ -80,9 +80,13 @@ export default function SignalCard({
           <div className="activity-row">
             <span className="num">24h Vol ${formatCompact(signal.amount24 ?? 0)}</span>
             <span className={`num ${signal.change24h >= 0 ? "up" : "down"}`}>Move {formatChangePct(signal.change24h)}</span>
-            {signal.highVolume ? <span className="activity-badge">High Volume</span> : null}
-            {signal.fastMover ? <span className="activity-badge hot">Fast Mover</span> : null}
-            {signal.volumeSurge ? <span className="activity-badge">Volume Surge</span> : null}
+            {(signal.tags?.length ? signal.tags : [
+              signal.highVolume ? "High Volume" : "",
+              signal.fastMover ? "Fast Mover" : "",
+              signal.volumeSurge ? "Volume Surge" : "",
+            ].filter(Boolean)).map((tag) => (
+              <span key={tag} className={`activity-badge ${tag === "Fast Mover" || tag.startsWith("Whale") ? "hot" : ""}`}>{tag}</span>
+            ))}
           </div>
         </div>
         <div style={{ textAlign: "right" }}>
@@ -91,7 +95,10 @@ export default function SignalCard({
             <span className={`dir ${signal.direction}`}>{signal.direction}</span>
           </div>
           <div className="num" style={{ marginTop: 6, fontSize: 12 }}>
-            {signal.confidence}% confluence
+            Score {signal.score ?? signal.confidence}/100
+          </div>
+          <div className="num" style={{ marginTop: 4, fontSize: 12 }}>
+            R:R {signal.riskReward || "1:1 / 1:2 / 1:3"}
           </div>
           <div className={`pnl-badge ${pnl >= 0 ? "up" : "down"}`}>
             {formatLeveragedPnl(pnl)} {status === "Open" ? "unrealized" : "leveraged PnL"}
@@ -173,7 +180,7 @@ export default function SignalCard({
         </div>
       </div>
       <div className="confluence-box">
-        <strong>Setup Confluence / Why This Signal</strong>
+        <strong>Score {signal.score ?? signal.confidence}/100 · Grade {signal.grade ?? "—"} · Why This Signal</strong>
         <ul className="reasons">
           {(signal.reasons || []).map((reason) => (
             <li key={reason}>{reason}</li>
