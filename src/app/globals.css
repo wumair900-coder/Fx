@@ -430,20 +430,54 @@ select {
 }
 
 .chart-wrap {
-  height: 280px;
+  width: 100%;
+  min-height: 220px;
+  height: 220px;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   background: #0d1116;
+}
+
+.chart-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--long);
+  box-shadow: 0 0 0 0 rgba(14, 203, 129, 0.7);
+  animation: live-pulse 1.4s ease-out infinite;
+}
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(14, 203, 129, 0.55); }
+  100% { box-shadow: 0 0 0 8px rgba(14, 203, 129, 0); }
+}
+
+.chart-fallback {
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .chart-toolbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 8px 12px;
   background: #0d1116;
   color: var(--muted);
   font-size: 11px;
+}
+
+.chart-toolbar .btn {
+  white-space: nowrap;
 }
 
 .filters {

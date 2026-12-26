@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import Terminal from "@/components/Terminal";
-import { getMarketSnapshot, scanDailySignals } from "@/lib/market";
+import { attachChartCandles, getMarketSnapshot, scanDailySignals } from "@/lib/market";
 import { enrichDailySignals } from "@/lib/store";
 import type { MarketOverview, Signal, SourceMeta } from "@/lib/types";
 
@@ -28,6 +28,11 @@ async function loadInitialBoard(): Promise<InitialBoard> {
       signals = await enrichDailySignals(signals);
     } catch {
       // Keep live scan results even if persistence is unavailable.
+    }
+    try {
+      signals = await attachChartCandles(signals);
+    } catch {
+      // Charts can still load from /api/klines after hydration.
     }
   }
   const error =

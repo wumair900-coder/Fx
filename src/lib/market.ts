@@ -144,6 +144,21 @@ export async function analyzeSymbol(
   };
 }
 
+export async function attachChartCandles(signals: Signal[]): Promise<Signal[]> {
+  return mapLimit(signals, 3, async (signal) => {
+    try {
+      const klines = await getKlines(signal.symbol, signal.timeframe, 280);
+      return {
+        ...signal,
+        candles: klines.data.slice(-160),
+        chartSource: klines.meta.source,
+      };
+    } catch {
+      return signal;
+    }
+  });
+}
+
 export async function attachBiases(listings: Listing[], timeframe: Timeframe, limit = 40) {
   const targets = listings.slice(0, limit);
   await mapLimit(targets, 5, async (listing) => {

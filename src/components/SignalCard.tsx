@@ -21,10 +21,12 @@ function levelPct(signal: Signal, level: number) {
 
 export default function SignalCard({
   signal,
-  defaultOpen = false,
+  defaultOpen = true,
+  onFullChart,
 }: {
   signal: Signal;
   defaultOpen?: boolean;
+  onFullChart?: () => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [tf, setTf] = useState<Timeframe>(signal.timeframe);
@@ -132,7 +134,14 @@ export default function SignalCard({
         </ul>
       </div>
       {open ? (
-        <CandlestickChart symbol={signal.symbol} timeframe={tf} onTimeframe={setTf} signal={signal} />
+        <CandlestickChart
+          symbol={signal.symbol}
+          timeframe={tf}
+          onTimeframe={setTf}
+          signal={signal}
+          initialCandles={tf === signal.timeframe ? signal.candles : undefined}
+          onFullChart={onFullChart}
+        />
       ) : null}
       <div className="card-actions">
         <span className="num" style={{ color: "var(--muted)", fontSize: 11 }}>

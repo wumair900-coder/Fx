@@ -6,6 +6,7 @@ const BASES = ["https://api.mexc.com", "https://contract.mexc.com", "https://fut
 const DETAIL_TTL = 5 * 60_000;
 const TICKER_TTL = 8_000;
 const KLINE_TTL: Record<Timeframe, number> = {
+  "5m": 8_000,
   "15m": 12_000,
   "1h": 25_000,
   "4h": 60_000,

@@ -1,12 +1,13 @@
-export type Timeframe = "15m" | "1h" | "4h" | "1d";
+export type Timeframe = "5m" | "15m" | "1h" | "4h" | "1d";
 export type Direction = "LONG" | "SHORT";
 export type DataSource = "live" | "cached" | "fallback";
 export type SignalStatus = "ACTIVE" | "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "SL_HIT" | "CLOSED";
 export type SignalGrade = "A+" | "A" | "B+";
 
-export const TIMEFRAMES: Timeframe[] = ["15m", "1h", "4h", "1d"];
+export const TIMEFRAMES: Timeframe[] = ["5m", "15m", "1h", "4h", "1d"];
 
 export const MEXC_INTERVAL: Record<Timeframe, string> = {
+  "5m": "Min5",
   "15m": "Min15",
   "1h": "Min60",
   "4h": "Hour4",
@@ -14,6 +15,7 @@ export const MEXC_INTERVAL: Record<Timeframe, string> = {
 };
 
 export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
+  "5m": 5 * 60,
   "15m": 15 * 60,
   "1h": 60 * 60,
   "4h": 4 * 60 * 60,
@@ -138,6 +140,8 @@ export type Signal = {
   slHitAt?: string | null;
   createdAt?: string;
   origin?: string;
+  candles?: Candle[];
+  chartSource?: DataSource;
 };
 
 export type SignalEvent = {

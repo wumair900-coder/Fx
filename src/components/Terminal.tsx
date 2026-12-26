@@ -489,7 +489,16 @@ export default function Terminal({
               ) : null}
               <div className="grid-signals">
                 {signals.map((signal) => (
-                  <SignalCard key={signal.id} signal={signal} defaultOpen />
+                  <SignalCard
+                    key={signal.id}
+                    signal={signal}
+                    defaultOpen
+                    onFullChart={() => {
+                      setSelected(signal);
+                      setChartTf(signal.timeframe);
+                      setView("charts");
+                    }}
+                  />
                 ))}
               </div>
             </>
@@ -525,6 +534,10 @@ export default function Terminal({
                     timeframe={chartTf}
                     onTimeframe={setChartTf}
                     signal={selected ?? signals[0]}
+                    initialCandles={
+                      chartTf === (selected ?? signals[0]).timeframe ? (selected ?? signals[0]).candles : undefined
+                    }
+                    height={320}
                   />
                 </div>
               ) : (

@@ -1,4 +1,4 @@
-import { scanDailySignals } from "@/lib/market";
+import { attachChartCandles, scanDailySignals } from "@/lib/market";
 import { enrichDailySignals } from "@/lib/store";
 import type { Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
@@ -26,6 +26,11 @@ export async function GET(request: Request) {
       signals = await enrichDailySignals(result.signals);
     } catch {
       // History persistence and hit checks must not block live signal delivery.
+    }
+    try {
+      signals = await attachChartCandles(signals);
+    } catch {
+      // Cards can still refresh candles from /api/klines if the batch attach fails.
     }
     return Response.json({ ...result, signals });
   } catch (error) {
