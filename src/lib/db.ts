@@ -78,6 +78,27 @@ update signals
 set closed_at = coalesce(closed_at, sl_hit_at, tp3_hit_at, updated_at)
 where status in ('SL_HIT', 'TP3_HIT', 'TP_HIT', 'CLOSED', 'SL Hit', 'TP3 Hit', 'Closed')
   and closed_at is null;
+alter table signals add column if not exists owner_user_id text;
+create table if not exists users (
+  id text primary key,
+  email text not null unique,
+  name text not null,
+  password_hash text not null,
+  role text not null default 'viewer',
+  created_at timestamptz not null default now()
+);
+create table if not exists user_sessions (
+  id text primary key,
+  user_id text not null,
+  token_hash text not null unique,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create table if not exists app_settings (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
 create table if not exists signal_events (
   id text primary key,
   signal_id text not null,
@@ -118,6 +139,7 @@ create table if not exists signal_history (
   created_at timestamptz not null,
   updated_at timestamptz not null default now()
 );
+alter table signal_history add column if not exists owner_user_id text;
 create table if not exists tracker_logs (
   id text primary key,
   cycle_id text,

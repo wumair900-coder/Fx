@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
+import AuthControls, { type SessionUser } from "./AuthControls";
 import InstallAppButton from "./InstallAppButton";
 import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
@@ -91,7 +92,8 @@ export default function Terminal({
   const [countdown, setCountdown] = useState(REFRESH_SECONDS);
   const autoRefresh = useSyncExternalStore(subscribeAutoRefresh, readAutoRefresh, () => true);
   const autoRefreshInFlight = useRef(false);
-  const [session, setSession] = useState<{ verified: boolean; name: string; email: string } | null>(null);
+  const [session, setSession] = useState<SessionUser | null>(null);
+  const [defaultLeverage, setDefaultLeverage] = useState("20");
   const [query, setQuery] = useState("");
   const [onlyNew, setOnlyNew] = useState(false);
   const [bias, setBias] = useState("");
@@ -320,10 +322,18 @@ export default function Terminal({
   );
 
   useEffect(() => {
-    fetch("/api/session", { cache: "no-store" })
-      .then((r) => readJson<{ verified: boolean; name: string; email: string }>(r))
-      .then(setSession)
-      .catch(() => setSession({ verified: false, name: "", email: "" }));
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((r) => readJson<{ user?: SessionUser | null; error?: string }>(r))
+      .then((json) => setSession(json.user ?? null))
+      .catch(() => setSession(null));
+    fetch("/api/settings", { cache: "no-store" })
+      .then((r) => readJson<{ settings?: { defaultLeverage: number; defaultFeePct: number }; error?: string }>(r))
+      .then((json) => {
+        if (!json.settings) return;
+        setDefaultLeverage(String(json.settings.defaultLeverage));
+        setFeePct(String(json.settings.defaultFeePct));
+      })
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -461,9 +471,7 @@ export default function Terminal({
             <i className="dot" />
             {autoRefresh ? `Auto 30s Refresh ON · ${countdown}s` : "Auto 30s Refresh OFF"}
           </button>
-          <span className="pill session-pill">
-            {session?.verified ? session.name || session.email || "Signed in" : "Sign-in via Grok Bot"}
-          </span>
+          <AuthControls user={session} onUser={setSession} />
           <ShareAppButton />
           <InstallAppButton />
         </div>
@@ -551,6 +559,35 @@ export default function Terminal({
           />
         </label>
         <span>Net leveraged PnL subtracts round-trip fee × leverage. Default 0.1%.</span>
+        {session?.role === "owner" ? (
+          <>
+            <label>
+              Default leverage
+              <input className="num" value={defaultLeverage} onChange={(event) => setDefaultLeverage(event.target.value)} inputMode="decimal" />
+            </label>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                fetch("/api/settings", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ defaultLeverage: Number(defaultLeverage), defaultFeePct: Number(feePct) }),
+                })
+                  .then(async (res) => {
+                    const json = await readJson<{ error?: string; settings?: { defaultLeverage: number; defaultFeePct: number } }>(res);
+                    if (!res.ok || !json.settings) throw new Error(json.error || "Could not save settings");
+                    setDefaultLeverage(String(json.settings.defaultLeverage));
+                    setFeePct(String(json.settings.defaultFeePct));
+                    setError(null);
+                  })
+                  .catch((err) => setError(err instanceof Error ? err.message : "Could not save settings"));
+              }}
+            >
+              Save owner settings
+            </button>
+          </>
+        ) : null}
       </div>
 
       <div className="workspace">
@@ -870,6 +907,7 @@ export default function Terminal({
                       <th>Side</th>
                       <th>Status</th>
                       <th>Result</th>
+                      {session?.role === "owner" ? <th>Owner</th> : null}
                       <th>Closed</th>
                       <th>Lev PnL</th>
                       <th>Entry</th>
@@ -903,6 +941,25 @@ export default function Terminal({
                             "—"
                           )}
                         </td>
+                        {session?.role === "owner" ? (
+                          <td>
+                            <button
+                              className="btn"
+                              type="button"
+                              onClick={() => {
+                                fetch(`/api/signals/${encodeURIComponent(item.id)}`, { method: "DELETE" })
+                                  .then(async (res) => {
+                                    const json = await readJson<{ error?: string }>(res);
+                                    if (!res.ok) throw new Error(json.error || "Could not delete signal");
+                                    await loadHistory();
+                                  })
+                                  .catch((err) => setError(err instanceof Error ? err.message : "Could not delete signal"));
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        ) : null}
                         <td className="num">{item.closedAt ? formatTime(item.closedAt) : "—"}</td>
                         <td className={`num ${(item.leveragedPnlPct ?? 0) >= 0 ? "up" : "down"}`}>
                           {formatLeveragedPnl(item.leveragedPnlPct ?? (item.pnlPercent ?? 0) * (item.leverage ?? 20))}
@@ -943,6 +1000,24 @@ export default function Terminal({
                       {item.closePrice ? ` · Close ${formatPrice(item.closePrice, item.priceScale)}` : ""}
                       {item.slBeyondLiquidation ? " · SL beyond liquidation" : ""}
                     </div>
+                    {session?.role === "owner" ? (
+                      <button
+                        className="btn"
+                        type="button"
+                        style={{ marginTop: 8 }}
+                        onClick={() => {
+                          fetch(`/api/signals/${encodeURIComponent(item.id)}`, { method: "DELETE" })
+                            .then(async (res) => {
+                              const json = await readJson<{ error?: string }>(res);
+                              if (!res.ok) throw new Error(json.error || "Could not delete signal");
+                              await loadHistory();
+                            })
+                            .catch((err) => setError(err instanceof Error ? err.message : "Could not delete signal"));
+                        }}
+                      >
+                        Delete
+                      </button>
+                    ) : null}
                   </div>
                 ))}
               </div>

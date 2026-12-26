@@ -233,6 +233,21 @@ button.pill.auto-refresh {
   gap: 6px;
 }
 
+.auth-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.owner-badge {
+  margin-left: 6px;
+  color: #111;
+  background: var(--gold);
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10px;
+}
+
 .fee-bar input {
   width: 72px;
   background: var(--bg-elev);
@@ -882,6 +897,7 @@ tr.clickable:hover td { background: var(--bg-hover); }
   .overview, .analytics-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar { max-width: 100%; overflow: visible; flex-wrap: wrap; }
   .session-pill { display: none; }
+  .auth-controls { display: inline-flex; }
   .stat strong { font-size: 13px; }
   .table-wrap.listings-table,
   .table-wrap.history-table { display: none; }

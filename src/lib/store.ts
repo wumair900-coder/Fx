@@ -1,4 +1,5 @@
 import { DB_SAVE_BACKOFF_MS, DB_SAVE_RETRIES, DEFAULT_FEE_PCT, DEFAULT_LEVERAGE, resolveFeePct } from "../config/trading";
+import { currentOwnerId } from "./auth";
 import { sql } from "./db";
 import { canonicalStatus, isOpenStatus, isTpStatus, pnlPercent } from "./hits";
 import { liquidationPrice, netLeveragedPnlPct, resolveLeverage, slBeyondLiquidation } from "./leverage";
@@ -234,10 +235,10 @@ async function writeHistorySnapshot(signal: HistorySignal) {
       id, symbol, side, timeframe, entry_price, entry_low, entry_high, sl, tp1, tp2, tp3,
       leverage_min, leverage_max, confidence, rr, status, tp1_hit_at, tp2_hit_at, tp3_hit_at, sl_hit_at,
       hit_price, pnl_percent, current_price, grade, confluence, payload, created_at, updated_at,
-      leverage, liquidation_price, sl_beyond_liquidation, close_price, closed_at, leveraged_pnl
+      leverage, liquidation_price, sl_beyond_liquidation, close_price, closed_at, leveraged_pnl, owner_user_id
     ) values (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::jsonb,$27, now(),
-      $28,$29,$30,$31,$32,$33
+      $28,$29,$30,$31,$32,$33,$34
     )
     on conflict (id) do update set
       status = excluded.status,
@@ -292,6 +293,7 @@ async function writeHistorySnapshot(signal: HistorySignal) {
       signal.closePrice ?? null,
       signal.closedAt ?? null,
       signal.leveragedPnlPct ?? null,
+      await currentOwnerId(),
     ],
   );
 }
@@ -383,11 +385,11 @@ async function insertSignalRow(signal: Signal, origin: "daily" | "manual", creat
       leverage, leverage_min, leverage_max, liquidation_price, sl_beyond_liquidation,
       reasons, indicators, status, last_price, current_price, source, origin, day_key,
       price_scale, grade, confluence, pnl_percent, leveraged_pnl, created_at, updated_at,
-      candle_time, last_checked_at, fee_pct
+      candle_time, last_checked_at, fee_pct, owner_user_id
     ) values (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,
       $27::jsonb,$28::jsonb,'ACTIVE',$29,$30,$31,$32,$33,$34,$35,$36,0,0,$37,$37,
-      $38,$37,$39
+      $38,$37,$39,$40
     )
     returning id`,
     [
@@ -430,6 +432,7 @@ async function insertSignalRow(signal: Signal, origin: "daily" | "manual", creat
       createdAt,
       decorated.candleTime ?? Math.floor(new Date(createdAt).getTime() / 1000),
       DEFAULT_FEE_PCT,
+      await currentOwnerId(),
     ],
   );
   if (!inserted[0]?.id) {
