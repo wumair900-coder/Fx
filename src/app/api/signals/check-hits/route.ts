@@ -1,14 +1,17 @@
+import { connection } from "next/server";
 import { checkHits, listHistory } from "@/lib/store";
 
 export const maxDuration = 60;
 
 async function run() {
+  await connection();
   try {
     const result = await checkHits();
     const history = await listHistory();
     return Response.json({ ok: true, ...result, summary: history.summary, signals: history.signals });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Hit check failed";
+    console.error("[api/signals/check-hits]", message);
     return Response.json(
       {
         ok: false,
@@ -31,7 +34,7 @@ async function run() {
           cumulativePnl: 0,
         },
       },
-      { status: 200 },
+      { status: 503 },
     );
   }
 }

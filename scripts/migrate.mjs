@@ -9,8 +9,19 @@ if (url === "" || files.length === 0) {
   console.log("migrate: nothing to do");
   process.exit(0);
 }
+
+function needsSsl(connectionString) {
+  return (
+    /supabase\.(co|com)|pooler\.supabase\.com|sslmode=require/i.test(connectionString) ||
+    process.env.PGSSLMODE === "require" ||
+    process.env.DATABASE_SSL === "1"
+  );
+}
+
+const connectionString = process.env.DATABASE_URL_UNPOOLED?.trim() || url;
 const client = new pg.Client({
-  connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || url,
+  connectionString,
+  ssl: needsSsl(connectionString) ? { rejectUnauthorized: false } : undefined,
 });
 await client.connect();
 try {

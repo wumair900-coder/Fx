@@ -14,7 +14,7 @@ import {
   signedClass,
 } from "@/lib/format";
 import { statusLabel } from "@/lib/hits";
-import { downloadText, historyToCsv, mergeVault, summarizeVault } from "@/lib/vault";
+import { downloadText, historyToCsv } from "@/lib/vault";
 import type { HistorySummary, Listing, MarketOverview, Signal, SourceMeta, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
@@ -124,12 +124,20 @@ export default function Terminal({
         const res = await fetch(`/api/signals/daily?tf=${tf}${refresh ? "&refresh=1" : ""}`, { cache: "no-store" });
         const json = await readJson<{
           error?: string;
+          persistError?: string;
           signals?: Signal[];
           overview?: MarketOverview;
           meta?: SourceMeta;
         }>(res);
         const nextSignals = json.signals || [];
-        if (!res.ok || !nextSignals.length) {
+        if (!nextSignals.length) {
+          if (signalsRef.current.length) {
+            if (!silent) setError(json.persistError || json.error || "Live refresh failed; showing the last available signals");
+            return;
+          }
+          throw new Error(json.persistError || json.error || "Signal scan failed");
+        }
+        if (!res.ok && !json.persistError) {
           if (signalsRef.current.length) {
             if (!silent) setError(json.error || "Live refresh failed; showing the last available signals");
             return;
@@ -152,8 +160,8 @@ export default function Terminal({
           setOverview(nextOverview);
         }
         if (json.meta) setMeta(json.meta);
-        mergeVault(mergedSignals);
-        if (!silent) setError(null);
+        if (!silent) setError(json.persistError || null);
+        else if (json.persistError) setError(json.persistError);
       } finally {
         if (!silent) setScanning(false);
       }
@@ -206,9 +214,8 @@ export default function Terminal({
       summary?: HistorySummary;
     }>(res);
     if (!res.ok) throw new Error(json.error || "History unavailable");
-    const merged = mergeVault((json.signals || []) as HistorySignal[]);
-    setHistory(merged as HistorySignal[]);
-    setSummary(json.summary ?? summarizeVault(merged));
+    setHistory((json.signals || []) as HistorySignal[]);
+    setSummary(json.summary ?? null);
   }, []);
 
   const checkLiveHits = useCallback(async (silent = false) => {
@@ -216,16 +223,31 @@ export default function Terminal({
     try {
       const res = await fetch("/api/signals/check-hits", { cache: "no-store" });
       const json = await readJson<{ error?: string; signals?: HistorySignal[]; summary?: HistorySummary }>(res);
-      const merged = mergeVault((json.signals || []) as HistorySignal[]);
-      setHistory(merged as HistorySignal[]);
+      if (!res.ok) throw new Error(json.error || "Hit check failed");
+      const savedSignals = (json.signals || []) as HistorySignal[];
+      setHistory(savedSignals);
       if (json.summary) setSummary(json.summary);
-      else setSummary(summarizeVault(merged));
       setSignals((prev) =>
         prev.map((signal) => {
-          const saved = merged.find((item) => item.id === signal.id);
+          const saved = savedSignals.find(
+            (item) =>
+              item.id === signal.id ||
+              (item.symbol === signal.symbol &&
+                item.timeframe === signal.timeframe &&
+                item.candleTime != null &&
+                item.candleTime === signal.candleTime),
+          );
           return saved
             ? {
                 ...signal,
+                id: saved.id,
+                entry: saved.entry,
+                entryLow: saved.entryLow,
+                entryHigh: saved.entryHigh,
+                tp1: saved.tp1,
+                tp2: saved.tp2,
+                tp3: saved.tp3,
+                sl: saved.sl,
                 status: saved.status,
                 currentPrice: saved.currentPrice,
                 lastPrice: saved.currentPrice ?? saved.lastPrice,
@@ -253,15 +275,17 @@ export default function Terminal({
         });
         const json = await readJson<{
           error?: string;
+          persistError?: string;
           signal?: Signal | null;
           listing?: Listing | null;
           meta?: SourceMeta;
         }>(res);
-        if (!res.ok || !json.signal) throw new Error(json.error || "Analysis failed");
+        if (!json.signal) throw new Error(json.persistError || json.error || "Analysis failed");
         setSelected(json.signal);
         setSelectedListing(json.listing ?? null);
         setChartTf(timeframe);
         if (json.meta) setMeta(json.meta);
+        if (!res.ok || json.persistError) throw new Error(json.persistError || json.error || "Failed to save analyzed signal");
         setError(null);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Analysis failed");
@@ -751,7 +775,7 @@ export default function Terminal({
               <div className="toolbar">
                 <div>
                   <h2>Saved History / Trade Log</h2>
-                  <p>Every signal, TP hit, and SL hit is stored on the server and mirrored in this browser vault.</p>
+                  <p>Every signal, TP hit, and SL hit is stored in the server database.</p>
                 </div>
                 <div className="controls">
                   <button className="btn primary" type="button" disabled={checkingHits} onClick={() => checkLiveHits()}>

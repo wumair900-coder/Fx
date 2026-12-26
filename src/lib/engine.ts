@@ -287,11 +287,12 @@ export function analyzeCandles(input: {
 
   const lev = leverageRange(slPct, input.detail.maxLeverage);
   return {
-    id: `${input.symbol}-${input.timeframe}-${direction}-${new Date().toISOString().slice(0, 10)}`,
+    id: `${input.symbol}-${input.timeframe}-${direction}-${closed[i].time}`,
     symbol: input.symbol,
     displayName: input.displayName,
     direction,
     timeframe: input.timeframe,
+    candleTime: closed[i].time,
     entry,
     entryLow,
     entryHigh,

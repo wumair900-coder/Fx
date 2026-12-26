@@ -1,7 +1,9 @@
-import { sql } from "./db";
+import { tradingConfig } from "@/config/trading";
+import { sql, withDbRetry } from "./db";
 import { canonicalStatus, evaluateHits, isOpenStatus, pnlPercent } from "./hits";
 import { getKlines, getTickers } from "./mexc";
 import type { HistorySummary, Signal, SignalEvent, SignalStatus, Timeframe } from "./types";
+import { TIMEFRAME_SECONDS } from "./types";
 
 type SignalRow = {
   id: string;
@@ -10,6 +12,7 @@ type SignalRow = {
   direction: "LONG" | "SHORT";
   side: string | null;
   timeframe: Timeframe;
+  candle_time: string | Date | null;
   entry: number;
   entry_price: number | null;
   entry_low: number;
@@ -24,6 +27,7 @@ type SignalRow = {
   sl_pct: number;
   rr: number;
   confidence: number;
+  leverage: number | null;
   leverage_min: number;
   leverage_max: number;
   reasons: string[] | string;
@@ -32,7 +36,9 @@ type SignalRow = {
   last_price: number | null;
   current_price: number | null;
   hit_price: number | null;
+  exit_price: number | null;
   pnl_percent: number | null;
+  pnl_pct: number | null;
   source: string | null;
   origin: string;
   day_key: string;
@@ -43,6 +49,10 @@ type SignalRow = {
   tp2_hit_at: string | Date | null;
   tp3_hit_at: string | Date | null;
   sl_hit_at: string | Date | null;
+  hit_tp1_at: string | Date | null;
+  hit_tp2_at: string | Date | null;
+  hit_tp3_at: string | Date | null;
+  hit_sl_at: string | Date | null;
   created_at: string | Date;
   updated_at: string | Date;
   closed_at: string | Date | null;
@@ -53,6 +63,8 @@ export type HistorySignal = Signal & {
   createdAt: string;
   origin: string;
 };
+
+const IMMUTABLE_LEVEL_FIELDS = ["entry", "tp1", "tp2", "tp3", "sl", "candle_time"] as const;
 
 function dayKey(date = new Date()) {
   return date.toISOString().slice(0, 10);
@@ -75,16 +87,35 @@ function parseJson<T>(value: T | string | null, fallback: T): T {
   return value;
 }
 
+export function resolveCandleTime(signal: Pick<Signal, "candleTime" | "timestamp" | "timeframe">) {
+  if (signal.candleTime && Number.isFinite(signal.candleTime) && signal.candleTime > 0) {
+    const ms = signal.candleTime > 1e12 ? signal.candleTime : signal.candleTime * 1000;
+    return new Date(ms);
+  }
+  const seconds = TIMEFRAME_SECONDS[signal.timeframe] || 3600;
+  const ts = Math.floor(new Date(signal.timestamp).getTime() / 1000);
+  const open = ts - (ts % seconds);
+  return new Date(open * 1000);
+}
+
+function candleUnix(value: string | Date | null | undefined) {
+  if (!value) return undefined;
+  return Math.floor(new Date(value).getTime() / 1000);
+}
+
 function rowToSignal(row: SignalRow): HistorySignal {
   const status = canonicalStatus(row.status);
+  const direction = (row.direction || row.side || "LONG") as Signal["direction"];
   const entry = Number(row.entry_price ?? row.entry);
   const current = Number(row.current_price ?? row.last_price ?? entry);
+  const pnl = row.pnl_pct ?? row.pnl_percent;
   return {
     id: row.id,
     symbol: row.symbol,
     displayName: row.display_name || row.symbol,
-    direction: row.direction,
+    direction,
     timeframe: row.timeframe,
+    candleTime: candleUnix(row.candle_time),
     entry,
     entryLow: Number(row.entry_low),
     entryHigh: Number(row.entry_high),
@@ -98,6 +129,7 @@ function rowToSignal(row: SignalRow): HistorySignal {
     slPct: Number(row.sl_pct),
     rr: Number(row.rr),
     confidence: Number(row.confidence),
+    leverage: Number(row.leverage ?? tradingConfig.defaultLeverage),
     leverageMin: Number(row.leverage_min),
     leverageMax: Number(row.leverage_max),
     reasons: parseJson(row.reasons, []),
@@ -122,12 +154,12 @@ function rowToSignal(row: SignalRow): HistorySignal {
     status,
     grade: row.grade ?? undefined,
     confluence: row.confluence ?? Number(row.confidence),
-    hitPrice: row.hit_price == null ? null : Number(row.hit_price),
-    pnlPercent: row.pnl_percent == null ? pnlPercent(row.direction, entry, current) : Number(row.pnl_percent),
-    tp1HitAt: iso(row.tp1_hit_at),
-    tp2HitAt: iso(row.tp2_hit_at),
-    tp3HitAt: iso(row.tp3_hit_at),
-    slHitAt: iso(row.sl_hit_at),
+    hitPrice: row.hit_price == null ? (row.exit_price == null ? null : Number(row.exit_price)) : Number(row.hit_price),
+    pnlPercent: pnl == null ? pnlPercent(direction, entry, current) : Number(pnl),
+    tp1HitAt: iso(row.hit_tp1_at ?? row.tp1_hit_at),
+    tp2HitAt: iso(row.hit_tp2_at ?? row.tp2_hit_at),
+    tp3HitAt: iso(row.hit_tp3_at ?? row.tp3_hit_at),
+    slHitAt: iso(row.hit_sl_at ?? row.sl_hit_at),
     createdAt: new Date(row.created_at).toISOString(),
     origin: row.origin,
   };
@@ -213,21 +245,71 @@ async function logEvent(
   );
 }
 
-export async function persistSignals(signals: Signal[], origin: "daily" | "manual") {
-  const key = dayKey();
-  for (const signal of signals) {
-    const existing = await sql<{ id: string }>(`select id from signals where id = $1 limit 1`, [signal.id]);
-    if (existing.length) continue;
-    await sql(
+async function findSavedSignal(symbol: string, timeframe: string, candleTime: Date) {
+  const rows = await sql<SignalRow>(
+    `select * from signals where symbol = $1 and timeframe = $2 and candle_time = $3::timestamptz limit 1`,
+    [symbol, timeframe, candleTime.toISOString()],
+  );
+  return rows[0] ? rowToSignal(rows[0]) : null;
+}
+
+function verifySavedRow(row: SignalRow, signal: Signal, candleTime: Date) {
+  if (!row?.id) throw new Error(`Signal save verification failed for ${signal.symbol}: missing id`);
+  if (row.symbol !== signal.symbol) throw new Error(`Signal save verification failed for ${signal.symbol}: symbol mismatch`);
+  if (row.timeframe !== signal.timeframe) {
+    throw new Error(`Signal save verification failed for ${signal.symbol}: timeframe mismatch`);
+  }
+  const savedCandle = new Date(row.candle_time ?? "").toISOString();
+  if (savedCandle !== candleTime.toISOString()) {
+    throw new Error(`Signal save verification failed for ${signal.symbol}: candle_time mismatch`);
+  }
+  for (const field of ["entry", "tp1", "tp2", "tp3", "sl"] as const) {
+    if (!Number.isFinite(Number(row[field]))) {
+      throw new Error(`Signal save verification failed for ${signal.symbol}: ${field} missing`);
+    }
+  }
+  if (!row.created_at) throw new Error(`Signal save verification failed for ${signal.symbol}: created_at missing`);
+}
+
+async function insertPaperTrade(saved: HistorySignal) {
+  await sql(
+    `insert into trades (
+      id, signal_id, symbol, side, entry_price, leverage, fee_pct, status, opened_at, created_at
+    ) values ($1,$2,$3,$4,$5,$6,$7,'OPEN',$8::timestamptz,$8::timestamptz)
+    on conflict (id) do nothing`,
+    [
+      `trade:${saved.id}`,
+      saved.id,
+      saved.symbol,
+      saved.direction,
+      saved.entry,
+      saved.leverage ?? tradingConfig.defaultLeverage,
+      tradingConfig.defaultFeePct,
+      saved.createdAt,
+    ],
+  );
+}
+
+export async function persistSignal(signal: Signal, origin: "daily" | "manual"): Promise<HistorySignal> {
+  const candleTime = resolveCandleTime(signal);
+  const createdAt = new Date().toISOString();
+  const leverage = tradingConfig.defaultLeverage;
+  const key = dayKey(candleTime);
+
+  const inserted = await withDbRetry(() =>
+    sql<SignalRow>(
       `insert into signals (
-        id, symbol, display_name, direction, side, timeframe, entry, entry_price, entry_low, entry_high,
+        id, symbol, display_name, direction, side, timeframe, candle_time, entry, entry_price, entry_low, entry_high,
         tp1, tp2, tp3, sl, tp1_pct, tp2_pct, tp3_pct, sl_pct, rr, confidence,
-        leverage_min, leverage_max, reasons, indicators, status, last_price, current_price, source, origin, day_key,
-        price_scale, grade, confluence, pnl_percent
+        leverage, leverage_min, leverage_max, reasons, indicators, status, last_price, current_price, source, origin, day_key,
+        price_scale, grade, confluence, pnl_percent, pnl_pct, created_at, updated_at
       ) values (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23::jsonb,$24::jsonb,
-        'ACTIVE',$25,$26,$27,$28,$29,$30,$31,$32,0
-      )`,
+        $1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,
+        $22,$23,$24,$25::jsonb,$26::jsonb,
+        'ACTIVE',$27,$28,$29,$30,$31,$32,$33,$34,0,0,$35::timestamptz,$35::timestamptz
+      )
+      on conflict (symbol, timeframe, candle_time) do nothing
+      returning *`,
       [
         signal.id,
         signal.symbol,
@@ -235,6 +317,7 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
         signal.direction,
         signal.direction,
         signal.timeframe,
+        candleTime.toISOString(),
         signal.entry,
         signal.entry,
         signal.entryLow,
@@ -249,6 +332,7 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
         signal.slPct,
         signal.rr,
         signal.confidence,
+        leverage,
         signal.leverageMin,
         signal.leverageMax,
         JSON.stringify(signal.reasons),
@@ -261,19 +345,44 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
         signal.priceScale,
         signal.grade ?? null,
         signal.confluence ?? signal.confidence,
+        createdAt,
       ],
+    ),
+  );
+
+  let row = inserted[0];
+  const created = Boolean(row);
+  if (!row) {
+    const existing = await withDbRetry(() =>
+      sql<SignalRow>(
+        `select * from signals where symbol = $1 and timeframe = $2 and candle_time = $3::timestamptz limit 1`,
+        [signal.symbol, signal.timeframe, candleTime.toISOString()],
+      ),
     );
-    const saved: HistorySignal = {
-      ...signal,
-      status: "ACTIVE",
-      createdAt: signal.timestamp,
-      origin,
-      currentPrice: signal.lastPrice,
-      pnlPercent: 0,
-    };
-    await writeHistorySnapshot(saved);
-    await logEvent(signal.id, "CREATED", "ACTIVE", signal.entry, 0, { symbol: signal.symbol, origin }, signal.timestamp);
+    row = existing[0];
   }
+  if (!row) {
+    throw new Error(`Signal save verification failed for ${signal.symbol}: row was not found after insert`);
+  }
+  verifySavedRow(row, signal, candleTime);
+
+  const saved = rowToSignal(row);
+  if (created) {
+    await withDbRetry(() => writeHistorySnapshot(saved));
+    await withDbRetry(() =>
+      logEvent(saved.id, "CREATED", "ACTIVE", saved.entry, 0, { symbol: saved.symbol, origin, candleTime: candleTime.toISOString() }, saved.createdAt),
+    );
+    await withDbRetry(() => insertPaperTrade(saved));
+  }
+  return saved;
+}
+
+export async function persistSignals(signals: Signal[], origin: "daily" | "manual") {
+  const saved: HistorySignal[] = [];
+  for (const signal of signals) {
+    saved.push(await persistSignal(signal, origin));
+  }
+  return saved;
 }
 
 export async function checkHits() {
@@ -304,8 +413,9 @@ export async function checkHits() {
     const ticker = priceMap.get(row.symbol);
     const lastPrice = ticker?.lastPrice ?? Number(row.current_price ?? row.last_price ?? row.entry);
     const markPrice = ticker?.fairPrice ?? ticker?.indexPrice ?? null;
+    const direction = (row.direction || row.side || "LONG") as Signal["direction"];
     const result = evaluateHits({
-      direction: row.direction,
+      direction,
       entry: Number(row.entry_price ?? row.entry),
       sl: Number(row.sl),
       tp1: Number(row.tp1),
@@ -313,10 +423,10 @@ export async function checkHits() {
       tp3: Number(row.tp3),
       createdAt: new Date(row.created_at).toISOString(),
       status: row.status,
-      tp1HitAt: iso(row.tp1_hit_at),
-      tp2HitAt: iso(row.tp2_hit_at),
-      tp3HitAt: iso(row.tp3_hit_at),
-      slHitAt: iso(row.sl_hit_at),
+      tp1HitAt: iso(row.hit_tp1_at ?? row.tp1_hit_at),
+      tp2HitAt: iso(row.hit_tp2_at ?? row.tp2_hit_at),
+      tp3HitAt: iso(row.hit_tp3_at ?? row.tp3_hit_at),
+      slHitAt: iso(row.hit_sl_at ?? row.sl_hit_at),
       candles: klineMap.get(row.symbol) ?? [],
       lastPrice,
       markPrice,
@@ -325,8 +435,12 @@ export async function checkHits() {
     await sql(
       `update signals
        set status = $2, last_price = $3, current_price = $3, hit_price = coalesce($4, hit_price),
-           pnl_percent = $5, tp1_hit_at = coalesce(tp1_hit_at, $6), tp2_hit_at = coalesce(tp2_hit_at, $7),
+           exit_price = case when $10 then coalesce($4, exit_price, hit_price) else exit_price end,
+           pnl_percent = $5, pnl_pct = $5,
+           tp1_hit_at = coalesce(tp1_hit_at, $6), tp2_hit_at = coalesce(tp2_hit_at, $7),
            tp3_hit_at = coalesce(tp3_hit_at, $8), sl_hit_at = coalesce(sl_hit_at, $9),
+           hit_tp1_at = coalesce(hit_tp1_at, $6), hit_tp2_at = coalesce(hit_tp2_at, $7),
+           hit_tp3_at = coalesce(hit_tp3_at, $8), hit_sl_at = coalesce(hit_sl_at, $9),
            updated_at = now(), closed_at = case when $10 then coalesce(closed_at, now()) else closed_at end
        where id = $1`,
       [
@@ -353,10 +467,15 @@ export async function checkHits() {
       current_price: result.currentPrice,
       hit_price: result.hitPrice ?? row.hit_price,
       pnl_percent: result.pnlPercent,
+      pnl_pct: result.pnlPercent,
       tp1_hit_at: result.tp1HitAt,
       tp2_hit_at: result.tp2HitAt,
       tp3_hit_at: result.tp3HitAt,
       sl_hit_at: result.slHitAt,
+      hit_tp1_at: result.tp1HitAt,
+      hit_tp2_at: result.tp2HitAt,
+      hit_tp3_at: result.tp3HitAt,
+      hit_sl_at: result.slHitAt,
     });
     await writeHistorySnapshot(snapshot);
     if (result.status !== canonicalStatus(row.status) || result.events.length) updated += 1;
@@ -394,8 +513,8 @@ function summarize(signals: HistorySignal[]): HistorySummary {
 export async function listHistory() {
   try {
     await checkHits();
-  } catch {
-    // History should still return saved rows if live hit checks fail.
+  } catch (error) {
+    console.error("[listHistory] live hit check failed", error instanceof Error ? error.message : error);
   }
   const rows = await sql<SignalRow>(`select * from signals order by created_at desc limit 400`);
   const signals = rows.map(rowToSignal);
@@ -407,7 +526,7 @@ export async function listHistory() {
     hit_price: number | null;
     pnl_percent: number | null;
     created_at: string | Date;
-  }>(`select * from signal_events order by created_at desc limit 800`).catch(() => []);
+  }>(`select * from signal_events order by created_at desc limit 800`);
   return {
     signals,
     events: events.map(
@@ -425,30 +544,49 @@ export async function listHistory() {
   };
 }
 
+function mergeSavedLevels(scanned: Signal, saved: HistorySignal): Signal {
+  return {
+    ...scanned,
+    ...saved,
+    candles: scanned.candles ?? saved.candles,
+    chartSource: scanned.chartSource ?? saved.chartSource,
+    amount24: scanned.amount24 ?? saved.amount24,
+    volume24: scanned.volume24 ?? saved.volume24,
+    range24h: scanned.range24h ?? saved.range24h,
+    activityScore: scanned.activityScore ?? saved.activityScore,
+    highVolume: scanned.highVolume ?? saved.highVolume,
+    fastMover: scanned.fastMover ?? saved.fastMover,
+    volumeSurge: scanned.volumeSurge ?? saved.volumeSurge,
+    fundingRate: scanned.fundingRate,
+    change24h: scanned.change24h,
+    lastPrice: saved.currentPrice ?? saved.lastPrice ?? scanned.lastPrice,
+    currentPrice: saved.currentPrice ?? scanned.currentPrice,
+  };
+}
+
 export async function enrichDailySignals(signals: Signal[]) {
   if (!signals.length) return signals;
+  await persistSignals(signals, "daily");
   try {
-    await persistSignals(signals, "daily");
     await checkHits();
-    const rows = await sql<SignalRow>(`select * from signals where day_key = $1 order by created_at desc`, [dayKey()]);
-    const byId = new Map(rows.map((row) => [row.id, rowToSignal(row)]));
-    return signals.map((signal) => {
-      const saved = byId.get(signal.id);
-      if (!saved) return signal;
-      return {
-        ...signal,
-        status: saved.status,
-        currentPrice: saved.currentPrice,
-        lastPrice: saved.lastPrice,
-        hitPrice: saved.hitPrice,
-        pnlPercent: saved.pnlPercent,
-        tp1HitAt: saved.tp1HitAt,
-        tp2HitAt: saved.tp2HitAt,
-        tp3HitAt: saved.tp3HitAt,
-        slHitAt: saved.slHitAt,
-      };
-    });
-  } catch {
-    return signals;
+  } catch (error) {
+    console.error("[enrichDailySignals] hit check failed after save", error instanceof Error ? error.message : error);
+  }
+  const enriched: Signal[] = [];
+  for (const signal of signals) {
+    const saved = await findSavedSignal(signal.symbol, signal.timeframe, resolveCandleTime(signal));
+    if (!saved) {
+      throw new Error(`Saved signal missing after persist for ${signal.symbol} ${signal.timeframe}`);
+    }
+    enriched.push(mergeSavedLevels(signal, saved));
+  }
+  return enriched;
+}
+
+export function assertImmutableLevelsUntouched(patch: Record<string, unknown>) {
+  for (const field of IMMUTABLE_LEVEL_FIELDS) {
+    if (field in patch) {
+      throw new Error(`signal levels are immutable: ${field} cannot be updated`);
+    }
   }
 }

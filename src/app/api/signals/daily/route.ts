@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { attachChartCandles, scanDailySignals } from "@/lib/market";
 import { enrichDailySignals } from "@/lib/store";
 import type { Timeframe } from "@/lib/types";
@@ -6,6 +7,7 @@ import { TIMEFRAMES } from "@/lib/types";
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
+  await connection();
   try {
     const url = new URL(request.url);
     const tfParam = url.searchParams.get("tf") || "1h";
@@ -24,8 +26,18 @@ export async function GET(request: Request) {
     let signals = result.signals;
     try {
       signals = await enrichDailySignals(result.signals);
-    } catch {
-      // History persistence and hit checks must not block live signal delivery.
+    } catch (error) {
+      const persistError = error instanceof Error ? error.message : "Failed to save daily signals";
+      console.error("[api/signals/daily] persistence failed", persistError);
+      return Response.json(
+        {
+          ...result,
+          signals: result.signals,
+          persistError,
+          error: persistError,
+        },
+        { status: 503 },
+      );
     }
     try {
       signals = await attachChartCandles(signals);

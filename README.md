@@ -17,7 +17,12 @@ npm install
 npm run dev
 ```
 
-The app uses PGlite locally when `DATABASE_URL` is unset. Published hosts use Postgres.
+Set `DATABASE_URL` to a Supabase/Postgres connection string before running in production. Local development and `npm test` can use in-process PGlite when `DATABASE_URL` is unset. Production never falls back to temporary `/tmp` storage.
+
+```bash
+npm run migrate
+npm test
+```
 
 ## Disclaimer
 

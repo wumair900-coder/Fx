@@ -95,6 +95,8 @@ export type Signal = {
   displayName: string;
   direction: Direction;
   timeframe: Timeframe;
+  candleTime?: number;
+  leverage?: number;
   entry: number;
   entryLow: number;
   entryHigh: number;
