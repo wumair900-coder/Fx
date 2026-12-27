@@ -460,51 +460,83 @@ async function insertSignalRow(signal: Signal, origin: "daily" | "manual", creat
   if (!inserted[0]?.id) {
     throw new Error(`INSERT for ${decorated.id} did not return an id`);
   }
-  const verified = await sql<{ id: string; created_at: string | Date; leverage: number; liquidation_price: number }>(
-    `select id, created_at, leverage, liquidation_price from signals where id = $1 limit 1`,
+  const verified = await sql<{
+    id: string;
+    created_at: string | Date;
+    leverage: number;
+    liquidation_price: number;
+    entry: number;
+    entry_price: number | null;
+    tp1: number;
+    tp2: number;
+    tp3: number;
+    sl: number;
+  }>(
+    `select id, created_at, leverage, liquidation_price, entry, entry_price, tp1, tp2, tp3, sl from signals where id = $1 limit 1`,
     [decorated.id],
   );
   if (!verified[0]) {
     throw new Error(`Verification failed: signal ${decorated.id} was not found after INSERT`);
   }
+  const savedEntry = Number(verified[0].entry_price ?? verified[0].entry);
+  if (
+    Math.abs(savedEntry - decorated.entry) > 1e-8 ||
+    Math.abs(Number(verified[0].tp1) - decorated.tp1) > 1e-8 ||
+    Math.abs(Number(verified[0].tp2) - decorated.tp2) > 1e-8 ||
+    Math.abs(Number(verified[0].tp3) - decorated.tp3) > 1e-8 ||
+    Math.abs(Number(verified[0].sl) - decorated.sl) > 1e-8
+  ) {
+    throw new Error(`Verification failed: signal ${decorated.id} levels changed during INSERT`);
+  }
+  if (Math.abs(new Date(verified[0].created_at).getTime() - new Date(createdAt).getTime()) > 1000) {
+    throw new Error(`Verification failed: signal ${decorated.id} created_at was not saved`);
+  }
   return decorated;
+}
+
+export function candleSignalId(symbol: string, timeframe: string, direction: string, candleTime: number) {
+  return `${symbol}-${timeframe}-${direction}-${candleTime}`;
 }
 
 export async function persistSignals(signals: Signal[], origin: "daily" | "manual") {
   const key = dayKey();
   const saved: HistorySignal[] = [];
   for (const raw of signals) {
-    const signal = decorateSignal({
+    const candleTime = raw.candleTime ?? Math.floor(new Date(raw.timestamp || Date.now()).getTime() / 1000);
+    let signal = decorateSignal({
       ...raw,
-      candleTime: raw.candleTime ?? Math.floor(new Date(raw.timestamp || Date.now()).getTime() / 1000),
+      candleTime,
     });
-    const existing = await sql<{ id: string }>(`select id from signals where id = $1 limit 1`, [signal.id]);
-    if (existing.length) {
-      const row = await sql<SignalRow>(`select * from signals where id = $1 limit 1`, [signal.id]);
-      if (row[0]) saved.push(rowToSignal(row[0]));
-      continue;
-    }
-    const candleTime = signal.candleTime ?? Math.floor(new Date(signal.timestamp || Date.now()).getTime() / 1000);
-    const openDup = await sql<{ id: string }>(
+    const candleDup = await sql<{ id: string }>(
       `select id from signals
        where symbol = $1 and timeframe = $2 and candle_time = $3
        limit 1`,
       [signal.symbol, signal.timeframe, candleTime],
     );
-    if (openDup.length) {
+    if (candleDup.length) {
       console.log(
         JSON.stringify({
           ts: new Date().toISOString(),
           scope: "store",
           event: "duplicate_blocked",
           signalId: signal.id,
-          existingId: openDup[0].id,
+          existingId: candleDup[0].id,
           symbol: signal.symbol,
         }),
       );
-      const row = await sql<SignalRow>(`select * from signals where id = $1 limit 1`, [openDup[0].id]);
+      const row = await sql<SignalRow>(`select * from signals where id = $1 limit 1`, [candleDup[0].id]);
       if (row[0]) saved.push(rowToSignal(row[0]));
       continue;
+    }
+    const existingId = await sql<{ id: string; candle_time: number | null }>(
+      `select id, candle_time from signals where id = $1 limit 1`,
+      [signal.id],
+    );
+    if (existingId.length) {
+      signal = decorateSignal({
+        ...signal,
+        id: candleSignalId(signal.symbol, signal.timeframe, signal.direction, candleTime),
+      });
     }
 
     const createdAt = signal.timestamp && !Number.isNaN(new Date(signal.timestamp).getTime())
@@ -576,6 +608,17 @@ export async function listOpenSignals() {
      order by created_at asc`,
   );
   return rows;
+}
+
+export async function listOpenDailySignals(timeframe: Timeframe, feePct = DEFAULT_FEE_PCT) {
+  const rows = await sql<SignalRow>(
+    `select * from signals
+     where timeframe = $1
+       and status in ('ACTIVE', 'OPEN', 'TP1_HIT', 'TP2_HIT', 'Active', 'TP1 Hit', 'TP2 Hit')
+     order by created_at desc`,
+    [timeframe],
+  );
+  return rows.map((row) => rowToSignal(row, feePct));
 }
 
 export async function updateSignalFromHit(row: SignalRow, patch: {
@@ -717,20 +760,17 @@ export async function loadDbSummary(feePct = DEFAULT_FEE_PCT) {
   return history.summary;
 }
 
-export async function enrichDailySignals(signals: Signal[]) {
-  if (!signals.length) return signals;
-  await persistSignals(signals, "daily");
-  const saved = await loadSignalsByDay();
-  const byId = new Map(saved.map((row) => [row.id, row]));
-  const openByKey = new Map(
-    saved
-      .filter((row) => isOpenStatus(row.status))
-      .map((row) => [`${row.symbol}:${row.direction}:${row.timeframe}`, row]),
-  );
-  return signals.map((signal) => {
-    const key = `${signal.symbol}:${signal.direction}:${signal.timeframe}`;
-    const persisted = openByKey.get(key) ?? byId.get(signal.id);
-    return persisted ? overlayPersistedSignal(signal, persisted) : decorateSignal(signal);
+export async function enrichDailySignals(signals: Signal[], timeframe?: Timeframe) {
+  const tf = timeframe ?? signals[0]?.timeframe;
+  if (signals.length) {
+    await persistSignals(signals, "daily");
+  }
+  if (!tf) return [];
+  const held = await listOpenDailySignals(tf);
+  const scannedByKey = new Map(signals.map((signal) => [`${signal.symbol}:${signal.direction}:${signal.timeframe}`, signal]));
+  return held.map((saved) => {
+    const live = scannedByKey.get(`${saved.symbol}:${saved.direction}:${saved.timeframe}`);
+    return live ? overlayPersistedSignal(live, saved) : saved;
   });
 }
 

@@ -2,9 +2,7 @@ import { MONITOR_INTERVAL_MS } from "../config/trading";
 import { runDailyBackupIfDue } from "./backup";
 import { evaluateHits, canonicalStatus } from "./hits";
 import { DEFAULT_FEE_PCT, resolveFeePct } from "../config/trading";
-import { runScalpingScanIfDue } from "./market";
 import { getMinuteKlines, getTickers } from "./mexc";
-import { getAppSettings } from "./settings";
 import {
   listOpenSignals,
   logEvent,
@@ -85,27 +83,20 @@ export async function runMonitorCycle() {
       details: { open: open.length },
     });
     if (!open.length) {
-      if (!globalTracker.umairFxPriceFeed) {
-        await runScalpingScanIfDue().catch((error) => {
-          console.error("Scalping scan failed", error);
-        });
-      }
       await runDailyBackupIfDue().catch((error) => {
         console.error("Daily backup failed", error);
       });
       return { checked: 0, updated: 0, events: 0, skipped: false };
     }
 
-    const settings = await getAppSettings();
     const feed = await liveFeed();
-    const feePct = feed.feePct ?? settings.defaultFeePct;
     const symbols = [...new Set(open.map((row) => row.symbol))];
     const quotes = await feed.getQuotes(symbols);
     const candleMap = new Map<string, Array<Pick<Candle, "time" | "high" | "low" | "close">>>();
     for (const row of open) {
-      const createdSec = Math.floor(new Date(row.created_at).getTime() / 1000);
-      const checkedSec = Math.floor(new Date(row.last_checked_at || row.created_at).getTime() / 1000);
-      const since = settings.scalpingModeEnabled ? createdSec : checkedSec;
+      const since = Math.floor(
+        new Date(row.last_checked_at || row.created_at).getTime() / 1000,
+      );
       const key = `${row.symbol}:${since}`;
       if (candleMap.has(key)) continue;
       candleMap.set(key, await feed.getCandles(row.symbol, Math.max(0, since - 60)));
@@ -114,18 +105,8 @@ export async function runMonitorCycle() {
     let updated = 0;
     let events = 0;
     for (const row of open) {
-      const createdSec = Math.floor(new Date(row.created_at).getTime() / 1000);
-      const checkedSec = Math.floor(new Date(row.last_checked_at || row.created_at).getTime() / 1000);
-      const since = settings.scalpingModeEnabled ? createdSec : checkedSec;
-      await checkOne(
-        row,
-        quotes.get(row.symbol),
-        candleMap.get(`${row.symbol}:${since}`) ?? [],
-        cycleId,
-        feePct,
-        settings.scalpingModeEnabled,
-        settings.maxHoldMinutes,
-      ).then(
+      const since = Math.floor(new Date(row.last_checked_at || row.created_at).getTime() / 1000);
+      await checkOne(row, quotes.get(row.symbol), candleMap.get(`${row.symbol}:${since}`) ?? [], cycleId, feed.feePct).then(
         (result) => {
           if (result.updated) updated += 1;
           events += result.events;
@@ -139,11 +120,6 @@ export async function runMonitorCycle() {
       message: `Checked ${open.length} signals, updated ${updated}`,
       details: { checked: open.length, updated, events },
     });
-    if (!globalTracker.umairFxPriceFeed) {
-      await runScalpingScanIfDue().catch((error) => {
-        console.error("Scalping scan failed", error);
-      });
-    }
     await runDailyBackupIfDue().catch((error) => {
       console.error("Daily backup failed", error);
     });
@@ -167,8 +143,6 @@ async function checkOne(
   candles: Array<Pick<Candle, "time" | "high" | "low" | "close">>,
   cycleId: string,
   feePct = DEFAULT_FEE_PCT,
-  scalpingModeEnabled = false,
-  maxHoldMinutes = 15,
 ) {
   const lastPrice = quote?.lastPrice ?? Number(row.current_price ?? row.last_price ?? row.entry);
   const markPrice = quote?.markPrice ?? null;
@@ -193,8 +167,6 @@ async function checkOne(
     candles,
     lastPrice,
     markPrice,
-    scalpingModeEnabled,
-    maxHoldMinutes,
   });
 
   await writeTrackerLog({

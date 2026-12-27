@@ -106,9 +106,6 @@ export default function Terminal({
     liquidity: "14",
     whaleFlow: "12",
     higherTimeframe: "12",
-    scalpingModeEnabled: true,
-    maxHoldMinutes: "15",
-    signalCadenceMinutes: "15",
   });
   const [query, setQuery] = useState("");
   const [onlyNew, setOnlyNew] = useState(false);
@@ -158,6 +155,15 @@ export default function Terminal({
           throw new Error(json.error || "Signal scan failed");
         }
         if (!nextSignals.length) {
+          const held = signalsRef.current.filter((signal) =>
+            ["ACTIVE", "OPEN", "TP1_HIT", "TP2_HIT", undefined].includes(signal.status as "ACTIVE" | "OPEN" | "TP1_HIT" | "TP2_HIT" | undefined),
+          );
+          if (held.length) {
+            signalsRef.current = held;
+            setSignals(held);
+            if (!silent) setError(json.error || null);
+            return;
+          }
           signalsRef.current = [];
           setSignals([]);
           if (!silent) setError(null);
@@ -356,9 +362,6 @@ export default function Terminal({
         maxSpreadPct: number;
         minDepthUsdt: number;
         confluenceWeights: Record<string, number>;
-        scalpingModeEnabled: boolean;
-        maxHoldMinutes: number;
-        signalCadenceMinutes: number;
       }; error?: string }>(r))
       .then((json) => {
         if (!json.settings) return;
@@ -375,11 +378,7 @@ export default function Terminal({
           liquidity: String(json.settings.confluenceWeights.liquidity),
           whaleFlow: String(json.settings.confluenceWeights.whaleFlow),
           higherTimeframe: String(json.settings.confluenceWeights.higherTimeframe),
-          scalpingModeEnabled: Boolean(json.settings.scalpingModeEnabled),
-          maxHoldMinutes: String(json.settings.maxHoldMinutes ?? 15),
-          signalCadenceMinutes: String(json.settings.signalCadenceMinutes ?? 15),
         });
-        if (json.settings.scalpingModeEnabled) setTf("15m");
       })
       .catch(() => undefined);
   }, []);
@@ -662,40 +661,6 @@ export default function Terminal({
             />
           </label>
         ))}
-        <label>
-          15m Scalping Mode
-          <select
-            value={scanner.scalpingModeEnabled ? "on" : "off"}
-            disabled={session?.role !== "owner"}
-            onChange={(event) => setScanner((prev) => ({ ...prev, scalpingModeEnabled: event.target.value === "on" }))}
-          >
-            <option value="on">ON</option>
-            <option value="off">OFF</option>
-          </select>
-        </label>
-        <label>
-          Max hold minutes
-          <input
-            className="num"
-            value={scanner.maxHoldMinutes}
-            readOnly={session?.role !== "owner"}
-            onChange={(event) => setScanner((prev) => ({ ...prev, maxHoldMinutes: event.target.value }))}
-          />
-        </label>
-        <label>
-          Signal cadence minutes
-          <input
-            className="num"
-            value={scanner.signalCadenceMinutes}
-            readOnly={session?.role !== "owner"}
-            onChange={(event) => setScanner((prev) => ({ ...prev, signalCadenceMinutes: event.target.value }))}
-          />
-        </label>
-        <p className="backtest-note scalp-note">
-          {scanner.scalpingModeEnabled
-            ? `15m Scalping Mode: ON — auto-close within ${scanner.maxHoldMinutes} min. New signal cadence: every ${scanner.signalCadenceMinutes}m. Auto-close within ${scanner.maxHoldMinutes}m.`
-            : "15m Scalping Mode: OFF"}
-        </p>
         {session?.role === "owner" ? (
           <button
             className="btn"
@@ -719,9 +684,6 @@ export default function Terminal({
                     whaleFlow: Number(scanner.whaleFlow),
                     higherTimeframe: Number(scanner.higherTimeframe),
                   },
-                  scalpingModeEnabled: scanner.scalpingModeEnabled,
-                  maxHoldMinutes: Number(scanner.maxHoldMinutes),
-                  signalCadenceMinutes: Number(scanner.signalCadenceMinutes),
                 }),
               })
                 .then(async (res) => {
@@ -770,7 +732,7 @@ export default function Terminal({
                 </div>
                 <div className="controls">
                   <div className="tf">
-                    {(scanner.scalpingModeEnabled ? (["15m", "5m", "1h", "4h", "1d"] as Timeframe[]) : TIMEFRAMES).map((item) => (
+                    {TIMEFRAMES.map((item) => (
                       <button key={item} className={tf === item ? "active" : ""} onClick={() => setTf(item)} type="button">
                         {item}
                       </button>
@@ -1083,7 +1045,6 @@ export default function Terminal({
                           <span className={`status-badge status-${(item.status || "ACTIVE").toLowerCase()}`}>
                             {statusLabel(item.status)}
                           </span>
-                          {item.status === "TIME_CLOSE" ? <div className="scalp-badge">15m scalping time close</div> : null}
                         </td>
                         <td>
                           {item.result ? (
@@ -1144,7 +1105,7 @@ export default function Terminal({
                         <span className={`status-badge ${item.result === "WIN" ? "status-tp3_hit" : "status-sl_hit"}`}>{item.result}</span>
                       ) : null}{" "}
                       {statusLabel(item.status)}
-                      {item.status === "TIME_CLOSE" ? " · 15m scalping time close" : ""} · {item.timeframe} · {item.leverage ?? 20}x · Entry {formatPrice(item.entry, item.priceScale)} · SL{" "}
+                      {" · "}{item.timeframe} · {item.leverage ?? 20}x · Entry {formatPrice(item.entry, item.priceScale)} · SL{" "}
                       {formatPrice(item.sl, item.priceScale)} · TP1 {formatPrice(item.tp1, item.priceScale)} · Liq{" "}
                       {item.liquidationPrice ? formatPrice(item.liquidationPrice, item.priceScale) : "—"} · Lev PnL{" "}
                       {formatLeveragedPnl(item.leveragedPnlPct ?? (item.pnlPercent ?? 0) * (item.leverage ?? 20))}

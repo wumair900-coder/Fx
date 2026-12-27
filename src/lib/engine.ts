@@ -331,7 +331,7 @@ export function analyzeCandles(input: {
   if (Math.abs(input.ticker.riseFallRate || 0) >= 0.025) tags.push("Fast Mover");
 
   return {
-    id: `${input.symbol}-${input.timeframe}-${chosen.direction}-${new Date().toISOString().slice(0, 10)}`,
+    id: `${input.symbol}-${input.timeframe}-${chosen.direction}-${closed[i].time}`,
     symbol: input.symbol,
     displayName: input.displayName,
     direction: chosen.direction,

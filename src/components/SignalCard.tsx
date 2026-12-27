@@ -107,7 +107,6 @@ export default function SignalCard({
       </div>
       <div className="status-row">
         <span className={`status-badge status-${(signal.status || "ACTIVE").toLowerCase()}`}>{status}</span>
-        {signal.status === "TIME_CLOSE" ? <span className="scalp-badge">15m scalping time close</span> : null}
         <span className="hit-time">Opened: {formatTime(signal.createdAt || signal.timestamp)}</span>
         <span className="hit-time">{tradeCloseLabel(signal)}</span>
         {signal.closePrice ? <span className="hit-time">Close {formatPrice(signal.closePrice, signal.priceScale)}</span> : null}

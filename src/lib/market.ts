@@ -11,9 +11,6 @@ import {
   isActiveUsdtPerpetual,
   summarizeWhaleFlow,
 } from "./mexc";
-import { enrichDailySignals } from "./store";
-import { readSetting, writeSetting } from "./settings";
-import { TIMEFRAME_SECONDS } from "./types";
 import type {
   ContractDetail,
   DataSource,
@@ -127,44 +124,82 @@ export async function analyzeSymbol(
   const ticker = market.tickers.find((t) => t.symbol === symbol);
   const listing = market.listings.find((l) => l.symbol === symbol) ?? null;
   if (!detail || !ticker) {
-    throw new Error(`Unknown MEXC futures contract ${symbol}`);
+    return {
+      signal: null,
+      listing,
+      meta: {
+        source: market.meta.source,
+        fetchedAt: market.meta.fetchedAt,
+        stale: market.meta.stale,
+        error: `Unknown MEXC futures contract ${symbol}`,
+        live: market.meta.live,
+      },
+    };
   }
   const settings = await getAppSettings();
-  const [klines, higher, book, deals] = await Promise.all([
-    getKlines(symbol, timeframe, 280),
-    getKlines(symbol, "4h", 120),
-    getOrderBook(symbol),
-    getRecentDeals(symbol),
-  ]);
-  const source = worseSource(worseSource(market.meta.source, klines.meta.source), higher.meta.source);
-  const signal = analyzeCandles({
-    symbol,
-    displayName: detail.displayNameEn || symbol,
-    candles: klines.data,
-    higherTimeframeCandles: higher.data,
-    ticker,
-    detail,
-    timeframe,
-    source,
-    book,
-    whales: summarizeWhaleFlow(deals),
-    rules: scannerRulesFromSettings(settings),
-    relaxed,
-  });
-  if (signal) {
-    writeCache(`bias:${symbol}:${timeframe}`, { bias: signal.direction, confidence: signal.confidence }, 120_000);
-  }
-  return {
-    signal,
-    listing,
-    meta: {
+  try {
+    const [klines, higher, book, deals] = await Promise.all([
+      getKlines(symbol, timeframe, 280),
+      getKlines(symbol, "4h", 120),
+      getOrderBook(symbol),
+      getRecentDeals(symbol),
+    ]);
+    if (klines.meta.source === "fallback" || higher.meta.source === "fallback" || !klines.data.length || !higher.data.length) {
+      return {
+        signal: null,
+        listing,
+        meta: {
+          source: market.meta.source,
+          fetchedAt: klines.meta.fetchedAt,
+          stale: market.meta.stale,
+          error: klines.meta.error || higher.meta.error || `MEXC kline returned no candles for ${symbol}`,
+          live: market.meta.live,
+        },
+      };
+    }
+    const source = market.meta.source;
+    const signal = analyzeCandles({
+      symbol,
+      displayName: detail.displayNameEn || symbol,
+      candles: klines.data,
+      higherTimeframeCandles: higher.data,
+      ticker,
+      detail,
+      timeframe,
       source,
-      fetchedAt: klines.meta.fetchedAt,
-      stale: source !== "live",
-      error: market.meta.error || klines.meta.error,
-      live: source === "live",
-    },
-  };
+      book,
+      whales: summarizeWhaleFlow(deals),
+      rules: scannerRulesFromSettings(settings),
+      relaxed,
+    });
+    if (signal) {
+      writeCache(`bias:${symbol}:${timeframe}`, { bias: signal.direction, confidence: signal.confidence }, 120_000);
+    }
+    return {
+      signal,
+      listing,
+      meta: {
+        source,
+        fetchedAt: klines.meta.fetchedAt,
+        stale: source !== "live",
+        error: market.meta.error,
+        live: source === "live",
+      },
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : `Scan failed for ${symbol}`;
+    return {
+      signal: null,
+      listing,
+      meta: {
+        source: market.meta.source,
+        fetchedAt: market.meta.fetchedAt,
+        stale: market.meta.stale,
+        error: message,
+        live: market.meta.live,
+      },
+    };
+  }
 }
 
 export async function attachChartCandles(signals: Signal[]): Promise<Signal[]> {
@@ -318,6 +353,9 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
       mapLimit(listings, 4, async (listing) => {
         try {
           const result = await analyzeSymbol(listing.symbol, timeframe, market, relaxed);
+          if (result.meta.error && !result.signal) {
+            scanErrors.push(`${listing.symbol}: ${result.meta.error}`);
+          }
           return {
             ...result,
             listing,
@@ -332,13 +370,12 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
 
     const scanErrors: string[] = [];
     const analyzed = await analyzeUniverse(universe, false);
+    if (scanErrors.length) {
+      console.error(`Skipped ${scanErrors.length} pairs during ${timeframe} scan: ${scanErrors.slice(0, 5).join("; ")}`);
+    }
     const picked = analyzed
       .map((row) => row.signal)
       .filter((s): s is Signal => s != null && (s.score ?? s.confidence) >= 75);
-    if (!picked.length && scanErrors.length === analyzed.length && analyzed.length > 0) {
-      throw new Error(scanErrors[0]);
-    }
-
     const signals = picked
       .sort(
         (a, b) =>
@@ -349,15 +386,12 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
       )
       .slice(0, 10);
 
-    const source = analyzed.reduce<DataSource>(
-      (acc, row) => worseSource(acc, row.meta.source),
-      market.meta.source,
-    );
+    const source = market.meta.source;
     const meta: SourceMeta = {
       source: force && source === "cached" ? market.meta.source : source,
       fetchedAt: new Date().toISOString(),
       stale: source !== "live",
-      error: market.meta.error || (scanErrors.length ? scanErrors.slice(0, 3).join("; ") : null),
+      error: market.meta.error,
       live: source === "live",
     };
     const payload = { signals, meta, scanned: universe.length, overview: market.overview };
@@ -366,38 +400,4 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
   } catch (error) {
     throw error instanceof Error ? error : new Error("Daily scan failed");
   }
-}
-
-function timeframeForCadence(minutes: number): Timeframe {
-  if (minutes <= 5) return "5m";
-  if (minutes <= 15) return "15m";
-  if (minutes <= 60) return "1h";
-  if (minutes <= 240) return "4h";
-  return "1d";
-}
-
-async function scanClosedWindow(timeframe: Timeframe, windowKey: string) {
-  const settingKey = `scalp_scan_${timeframe}`;
-  const previous = await readSetting(settingKey);
-  if (previous === windowKey) return { timeframe, scanned: false, saved: 0 };
-  const result = await scanDailySignals(timeframe, true);
-  if (result.signals.length) await enrichDailySignals(result.signals);
-  await writeSetting(settingKey, windowKey);
-  return { timeframe, scanned: true, saved: result.signals.length, error: result.meta.error };
-}
-
-export async function runScalpingScanIfDue() {
-  const settings = await getAppSettings();
-  if (!settings.scalpingModeEnabled) return { scanned: false, reason: "scalping off" };
-  const now = Math.floor(Date.now() / 1000);
-  const cadenceTf = timeframeForCadence(settings.signalCadenceMinutes);
-  const cadenceStep = settings.signalCadenceMinutes * 60;
-  const cadenceWindow = String(Math.floor(now / cadenceStep) * cadenceStep - cadenceStep);
-  const scans = [await scanClosedWindow(cadenceTf, cadenceWindow)];
-  if (cadenceTf !== "5m") {
-    const fiveStep = TIMEFRAME_SECONDS["5m"];
-    const fiveWindow = String(Math.floor(now / fiveStep) * fiveStep - fiveStep);
-    scans.push(await scanClosedWindow("5m", fiveWindow));
-  }
-  return { scanned: scans.some((scan) => scan.scanned), scans };
 }
