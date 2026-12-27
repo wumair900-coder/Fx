@@ -120,6 +120,7 @@ export default function SignalCard({
           <strong className="num">
             {signal.score ?? signal.confidence}/100 · {signal.grade ?? "—"}
           </strong>
+          <span className="muted score-note">Confluence score, not a win probability</span>
         </div>
       </div>
 

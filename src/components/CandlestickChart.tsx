@@ -21,6 +21,7 @@ import type { Candle, ChartTimeframe, Signal } from "@/lib/types";
 import { CHART_TIMEFRAMES } from "@/lib/types";
 
 const EMPTY_CANDLES: Candle[] = [];
+const EMPTY_LINES: Array<{ price: number; color: string; title: string }> = [];
 const VISIBLE_CANDLES = 80;
 
 type OverlayKey = "ema" | "vwap" | "bb" | "supertrend" | "sr" | "fib";
@@ -52,6 +53,7 @@ type Props = {
   height?: number;
   interactive?: boolean;
   onFullChart?: () => void;
+  extraLines?: Array<{ price: number; color: string; title: string }>;
 };
 
 export function sanitizeCandles(input: Candle[] | undefined): Candle[] {
@@ -110,6 +112,7 @@ export default function CandlestickChart({
   height = 220,
   interactive = false,
   onFullChart,
+  extraLines = EMPTY_LINES,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -445,6 +448,7 @@ export default function CandlestickChart({
       (signal?.currentPrice ?? signal?.lastPrice ?? livePrice) > 0
         ? { price: signal?.currentPrice ?? signal?.lastPrice ?? livePrice, color: "#3d8bfd", title: "Live" }
         : null,
+      ...extraLines,
     ].filter((item): item is { price: number; color: string; title: string } => Boolean(item && Number.isFinite(item.price)));
     linesRef.current = specs.map((spec) =>
       series.createPriceLine({
@@ -456,7 +460,7 @@ export default function CandlestickChart({
         title: spec.title,
       }),
     );
-  }, [signal, symbol, timeframe, livePrice, status, overlays, snapshot]);
+  }, [signal, symbol, timeframe, livePrice, status, overlays, snapshot, extraLines]);
 
   useEffect(() => {
     signalRef.current = signal;

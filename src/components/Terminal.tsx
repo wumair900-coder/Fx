@@ -10,6 +10,7 @@ import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
 import OutcomeBadge from "./OutcomeBadge";
 import { AnalystView, DashboardView, DerivativesView, ScannerView, WhaleView } from "./IntelligenceViews";
+import MarketIntelView from "./MarketIntelView";
 import AlertsView from "./AlertsView";
 import PerformanceView, { TradeHistoryTable } from "./PerformanceView";
 import RiskSuite from "./RiskSuite";
@@ -64,6 +65,7 @@ type View =
   | "whales"
   | "derivatives"
   | "analyst"
+  | "intel"
   | "listings"
   | "history"
   | "performance"
@@ -830,6 +832,7 @@ export default function Terminal({
               ["whales", "Whale Tracker"],
               ["derivatives", "OI & Funding"],
               ["analyst", "Market Analyst"],
+              ["intel", "Market Intel"],
               ["listings", "Listings Explorer"],
               ["history", "Trade History"],
               ["performance", "Performance"],
@@ -871,13 +874,14 @@ export default function Terminal({
               }))}
             />
           )}
+          {view === "intel" && <MarketIntelView listings={listings} preferredSymbol={chartSymbol} />}
 
           {view === "signals" && (
             <>
               <div className="toolbar">
                 <div>
                   <h2>Daily Signals</h2>
-                  <p>Only pairs scoring 75 or higher are shown. A+ is 85+, A is 75–84. The bar is not lowered.</p>
+                  <p>Only pairs scoring 75 or higher are shown. A+ is 85+, A is 75–84. The bar is not lowered. Score 0–100 is a multi-factor technical confluence score, not a guaranteed win probability.</p>
                 </div>
                 <div className="controls">
                   <div className="tf">
@@ -1308,6 +1312,7 @@ export default function Terminal({
               ["whales", "Whale Tracker"],
               ["derivatives", "OI & Funding"],
               ["analyst", "Market Analyst"],
+              ["intel", "Market Intel"],
               ["listings", "Listings"],
               ["performance", "Performance"],
               ["calculator", "Risk Suite"],
@@ -1383,7 +1388,7 @@ export default function Terminal({
         </button>
         <button
           type="button"
-          className={moreOpen || ["whales", "derivatives", "analyst", "listings", "performance", "calculator", "alerts", "backtest", "stories", "chat", "membership", "admin"].includes(view) ? "active" : ""}
+          className={moreOpen || ["whales", "derivatives", "analyst", "intel", "listings", "performance", "calculator", "alerts", "backtest", "stories", "chat", "membership", "admin"].includes(view) ? "active" : ""}
           onClick={() => setMoreOpen((open) => !open)}
         >
           More
