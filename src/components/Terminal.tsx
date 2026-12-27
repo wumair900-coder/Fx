@@ -8,6 +8,7 @@ import BacktestPanel from "./BacktestPanel";
 import InstallAppButton from "./InstallAppButton";
 import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
+import OutcomeBadge from "./OutcomeBadge";
 import { AnalystView, DashboardView, DerivativesView, ScannerView, WhaleView } from "./IntelligenceViews";
 import AlertsView from "./AlertsView";
 import PerformanceView, { TradeHistoryTable } from "./PerformanceView";
@@ -29,6 +30,15 @@ import {
   tradeDurationMs,
 } from "@/lib/format";
 import { formatLeveragedPnl, feeDragPct } from "@/lib/leverage";
+import { displaySignalStatus } from "@/lib/engine";
+import {
+  countOutcomes,
+  isActiveOutcome,
+  isLossOutcome,
+  isTimeClosedOutcome,
+  isWinOutcome,
+  outcomeHitTime,
+} from "@/lib/signalOutcome";
 import { downloadText, historyToCsv } from "@/lib/vault";
 import type {
   AnalystReport,
@@ -64,7 +74,8 @@ type View =
   | "chat"
   | "membership"
   | "admin";
-type HistoryFilter = "all" | "active" | "tp" | "sl" | "LONG" | "SHORT";
+type HistoryFilter = "all" | "active" | "tp" | "sl" | "time" | "LONG" | "SHORT";
+type SignalFilter = "all" | "active" | "tp" | "sl";
 
 type HistorySignal = Signal & { status: string; createdAt: string };
 
@@ -111,7 +122,7 @@ export default function Terminal({
   initialError?: string | null;
   initialPending?: boolean;
 }) {
-  const [view, setView] = useState<View>("dashboard");
+  const [view, setView] = useState<View>("signals");
   const [tf, setTf] = useState<Timeframe>("1h");
   const socket = useMexcSocket();
   const [dashboard, setDashboard] = useState<DashboardSnapshot | null>(null);
@@ -128,6 +139,7 @@ export default function Terminal({
   const [history, setHistory] = useState<HistorySignal[]>([]);
   const [summary, setSummary] = useState<HistorySummary | null>(null);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
+  const [signalFilter, setSignalFilter] = useState<SignalFilter>("all");
   const [historyQuery, setHistoryQuery] = useState("");
   const [feePct, setFeePct] = useState("0.1");
   const [checkingHits, setCheckingHits] = useState(false);
@@ -314,15 +326,7 @@ export default function Terminal({
       setSummary(json.summary);
       setSignals((prev) =>
         prev.map((signal) => {
-          const rows = json.signals || [];
-          const openMatch = rows.find(
-            (item) =>
-              item.symbol === signal.symbol &&
-              item.direction === signal.direction &&
-              item.timeframe === signal.timeframe &&
-              ["ACTIVE", "OPEN", "TP1_HIT", "TP2_HIT"].includes(String(item.status || "ACTIVE")),
-          );
-          const saved = openMatch ?? rows.find((item) => item.id === signal.id);
+          const saved = (json.signals || []).find((item) => item.id === signal.id);
           return saved
             ? {
                 ...signal,
@@ -337,6 +341,8 @@ export default function Terminal({
                 liquidationPrice: saved.liquidationPrice,
                 slBeyondLiquidation: saved.slBeyondLiquidation,
                 status: saved.status,
+                displayStatus: saved.displayStatus ?? displaySignalStatus(saved.status),
+                result: saved.result ?? signal.result,
                 currentPrice: saved.currentPrice,
                 lastPrice: saved.currentPrice ?? saved.lastPrice,
                 hitPrice: saved.hitPrice,
@@ -383,6 +389,13 @@ export default function Terminal({
     setSelectedListing(null);
     setChartTf("15m");
     setView("charts");
+  }, []);
+
+  const selectChartSignal = useCallback((signal: Signal) => {
+    setChartSymbol(null);
+    setSelected(signal);
+    setSelectedListing(null);
+    setChartTf(signal.timeframe);
   }, []);
 
   const analyzePair = useCallback(
@@ -458,7 +471,7 @@ export default function Terminal({
           if (!overviewRef.current) throw err;
         }
         if (view === "signals" || view === "dashboard" || view === "analyst") await loadSignals(false);
-        if (view === "history" || view === "performance") await loadHistory();
+        if (view === "signals" || view === "history" || view === "performance") await loadHistory();
         if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
           await loadIntel().catch(() => undefined);
         }
@@ -495,7 +508,7 @@ export default function Terminal({
             const jobs: Promise<unknown>[] = [loadMarket().catch(() => undefined), checkLiveHits(true).catch(() => undefined)];
             if (view === "signals" || view === "charts" || view === "dashboard") jobs.push(loadSignals(false, true).catch(() => undefined));
             if (view === "listings") jobs.push(loadListings().catch(() => undefined));
-            if (view === "history" || view === "performance") jobs.push(loadHistory().catch(() => undefined));
+            if (view === "signals" || view === "history" || view === "performance") jobs.push(loadHistory().catch(() => undefined));
             if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
               jobs.push(loadIntel().catch(() => undefined));
             }
@@ -522,18 +535,55 @@ export default function Terminal({
     if (next) setCountdown(REFRESH_SECONDS);
   }
 
+  const historyCounts = useMemo(() => countOutcomes(history), [history]);
+
   const filteredHistory = useMemo(() => {
     const q = historyQuery.trim().toUpperCase();
-    return history.filter((item) => {
+    const rows = history.filter((item) => {
       if (q && !item.symbol.includes(q)) return false;
-      const status = String(item.status || "ACTIVE");
-      if (historyFilter === "active") return ["ACTIVE", "OPEN", "Open", "Active", "TP1_HIT", "TP2_HIT", "TP1 Hit", "TP2 Hit"].includes(status);
-      if (historyFilter === "tp") return ["TP1_HIT", "TP2_HIT", "TP3_HIT", "TP_HIT", "TP1 Hit", "TP2 Hit", "TP3 Hit", "TP Hit"].includes(status);
-      if (historyFilter === "sl") return status === "SL_HIT" || status === "SL Hit";
+      if (historyFilter === "active") return isActiveOutcome(item);
+      if (historyFilter === "tp") return isWinOutcome(item);
+      if (historyFilter === "sl") return isLossOutcome(item);
+      if (historyFilter === "time") return isTimeClosedOutcome(item);
       if (historyFilter === "LONG" || historyFilter === "SHORT") return item.direction === historyFilter;
       return true;
     });
+    if (historyFilter === "tp" || historyFilter === "sl" || historyFilter === "time") {
+      return [...rows].sort((a, b) => outcomeHitTime(b) - outcomeHitTime(a));
+    }
+    return [...rows].sort((a, b) => outcomeHitTime(b) - outcomeHitTime(a));
   }, [history, historyFilter, historyQuery]);
+
+  const signalBoard = useMemo(() => {
+    const byId = new Map<string, Signal>();
+    for (const item of history) byId.set(item.id, item);
+    for (const item of signals) {
+      const saved = byId.get(item.id);
+      byId.set(item.id, saved ? { ...saved, ...item, candles: item.candles?.length ? item.candles : saved.candles } : item);
+    }
+    const liveIds = new Set(signals.map((item) => item.id));
+    const closed = history.filter((item) => !liveIds.has(item.id) && (isWinOutcome(item) || isLossOutcome(item) || isTimeClosedOutcome(item)));
+    return [...signals.map((item) => byId.get(item.id) ?? item), ...closed];
+  }, [history, signals]);
+
+  const signalCounts = useMemo(() => countOutcomes(signalBoard), [signalBoard]);
+
+  const filteredSignals = useMemo(() => {
+    if (signalFilter === "active") return signalBoard.filter(isActiveOutcome);
+    if (signalFilter === "tp") return [...signalBoard.filter(isWinOutcome)].sort((a, b) => outcomeHitTime(b) - outcomeHitTime(a));
+    if (signalFilter === "sl") return [...signalBoard.filter(isLossOutcome)].sort((a, b) => outcomeHitTime(b) - outcomeHitTime(a));
+    return signalBoard;
+  }, [signalBoard, signalFilter]);
+
+  const recentResults = useMemo(() => {
+    return history
+      .filter((item) => isWinOutcome(item) || isLossOutcome(item))
+      .sort((a, b) => outcomeHitTime(b) - outcomeHitTime(a))
+      .slice(0, 8);
+  }, [history]);
+
+  const activeChartSignal = chartSymbol && !selected ? null : (selected ?? signals[0] ?? null);
+  const activeChartSymbol = chartSymbol ?? activeChartSignal?.symbol ?? null;
 
   const sourceClass = !meta ? "cached" : meta.source === "live" ? "live" : meta.source === "cached" ? "cached" : "fallback";
   const sourceLabel = !meta
@@ -580,7 +630,15 @@ export default function Terminal({
         </div>
       </header>
 
-      <section className="overview">
+      <section className="mobile-summary-bar" aria-label="Market and signal summary">
+        <span>Pairs <strong className="num">{overview?.pairsDetected ?? "—"}</strong></span>
+        <span>Active <strong className="num">{summary?.active ?? 0}</strong></span>
+        <span className="up">WIN <strong className="num">{summary?.tpHits ?? 0}</strong></span>
+        <span className="down">LOSS <strong className="num">{summary?.slHits ?? 0}</strong></span>
+        <span>WR <strong className="num">{summary ? `${(summary.winRate * 100).toFixed(0)}%` : "—"}</strong></span>
+      </section>
+
+      <section className="overview desktop-stats">
         <div className="stat">
           <span>Pairs detected</span>
           <strong className="num">{overview?.pairsDetected ?? "—"}</strong>
@@ -617,7 +675,7 @@ export default function Terminal({
         </div>
       </section>
 
-      <section className="analytics-bar">
+      <section className="analytics-bar desktop-stats">
         <div className="stat">
           <span>Total Signals</span>
           <strong className="num">{summary?.total ?? 0}</strong>
@@ -833,19 +891,60 @@ export default function Terminal({
                   </button>
                 </div>
               </div>
+              <div className="filter-pills signal-filter-pills">
+                {(
+                  [
+                    ["all", `All (${signalCounts.all})`],
+                    ["active", `Active (${signalCounts.active})`],
+                    ["tp", `WIN (TP) (${signalCounts.win})`],
+                    ["sl", `LOSS (SL) (${signalCounts.loss})`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    className={`pill ${signalFilter === id ? "cached" : ""}`}
+                    type="button"
+                    onClick={() => setSignalFilter(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {recentResults.length ? (
+                <div className="recent-results" aria-label="Recent results">
+                  <span className="recent-results-label">Recent Results</span>
+                  {recentResults.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`recent-chip ${isWinOutcome(item) ? "win" : "loss"}`}
+                      onClick={() => {
+                        selectChartSignal(item);
+                        setView("charts");
+                      }}
+                    >
+                      <OutcomeBadge signal={item} />
+                      <span>{item.symbol.replace("_", "")}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {loading && !signals.length ? <div className="loading">Scanning liquid MEXC USDT-M perpetuals…</div> : null}
-              {!loading && !signals.length ? (
-                <div className="empty">No pair scored 75 or higher on this scan. The bar is not lowered and no signal is invented.</div>
+              {!loading && !filteredSignals.length ? (
+                <div className="empty">
+                  {signalFilter === "all"
+                    ? "No pair scored 75 or higher on this scan. The bar is not lowered and no signal is invented."
+                    : "No saved signals match this filter yet."}
+                </div>
               ) : null}
               <div className="grid-signals">
-                {signals.map((signal) => (
+                {filteredSignals.map((signal, index) => (
                   <SignalCard
                     key={signal.id}
                     signal={signal}
-                    defaultOpen
+                    defaultOpen={index === 0}
                     onFullChart={() => {
-                      setSelected(signal);
-                      setChartTf(signal.timeframe);
+                      selectChartSignal(signal);
                       setView("charts");
                     }}
                   />
@@ -862,32 +961,54 @@ export default function Terminal({
                   <p>Live candlesticks with entry, take-profit, and stop levels for the selected setup.</p>
                 </div>
               </div>
-              <div className="chart-pills">
-                {signals.map((signal) => (
-                  <button
-                    key={signal.id}
-                    className={`pill ${selected?.id === signal.id || (!selected && signals[0]?.id === signal.id) ? "cached" : ""}`}
-                    type="button"
-                    onClick={() => {
-                      setSelected(signal);
-                      setChartTf(signal.timeframe);
+              <div className="chart-picker">
+                <label className="chart-select-label">
+                  Coin / signal
+                  <select
+                    value={selected?.id ?? (chartSymbol ? "" : signals[0]?.id ?? "")}
+                    onChange={(event) => {
+                      const next = signals.find((signal) => signal.id === event.target.value);
+                      if (next) selectChartSignal(next);
                     }}
                   >
-                    {signal.symbol.replace("_", "")} {signal.direction}
-                  </button>
-                ))}
+                    {chartSymbol && !selected ? <option value="">{chartSymbol.replace("_", "")} live</option> : null}
+                    {selected && !signals.some((signal) => signal.id === selected.id) ? (
+                      <option value={selected.id}>
+                        {selected.symbol.replace("_", "")} {selected.direction} {selected.timeframe}
+                      </option>
+                    ) : null}
+                    {signals.map((signal) => (
+                      <option key={signal.id} value={signal.id}>
+                        {signal.symbol.replace("_", "")} {signal.direction} {signal.timeframe}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="chart-pills">
+                  {signals.map((signal) => (
+                    <button
+                      key={signal.id}
+                      className={`pill ${!chartSymbol && (selected?.id === signal.id || (!selected && signals[0]?.id === signal.id)) ? "cached" : ""}`}
+                      type="button"
+                      onClick={() => selectChartSignal(signal)}
+                    >
+                      {signal.symbol.replace("_", "")} {signal.direction}
+                    </button>
+                  ))}
+                </div>
               </div>
-              {selected || signals[0] || chartSymbol ? (
+              {activeChartSymbol ? (
                 <div className="card" style={{ padding: 12 }}>
                   <ErrorBoundary label="full chart">
                     <CandlestickChart
-                      symbol={chartSymbol ?? (selected ?? signals[0]).symbol}
+                      key={`${activeChartSymbol}-${chartTf}`}
+                      symbol={activeChartSymbol}
                       timeframe={chartTf}
                       onTimeframe={setChartTf}
-                      signal={chartSymbol && !selected ? null : (selected ?? signals[0] ?? null)}
+                      signal={activeChartSignal}
                       initialCandles={
-                        !chartSymbol && chartTf === (selected ?? signals[0])?.timeframe
-                          ? (selected ?? signals[0])?.candles
+                        !chartSymbol && chartTf === activeChartSignal?.timeframe
+                          ? activeChartSignal?.candles
                           : undefined
                       }
                       height={320}
@@ -960,6 +1081,7 @@ export default function Terminal({
                 <div className="detail-layout" style={{ marginBottom: 14 }}>
                   <div className="card">
                     <CandlestickChart
+                      key={`${selected.symbol}-${chartTf}`}
                       symbol={selected.symbol}
                       timeframe={chartTf}
                       onTimeframe={(next) => {
@@ -975,6 +1097,7 @@ export default function Terminal({
               ) : selectedListing ? (
                 <div className="card" style={{ marginBottom: 14 }}>
                   <CandlestickChart
+                    key={`${selectedListing.symbol}-${chartTf}`}
                     symbol={selectedListing.symbol}
                     timeframe={chartTf}
                     onTimeframe={setChartTf}
@@ -1079,10 +1202,11 @@ export default function Terminal({
               <div className="filter-pills">
                 {(
                   [
-                    ["all", "All"],
-                    ["active", "Active"],
-                    ["tp", "TP Hit"],
-                    ["sl", "SL Hit"],
+                    ["all", `All (${historyCounts.all})`],
+                    ["tp", `WIN (TP Hit) (${historyCounts.win})`],
+                    ["sl", `LOSS (SL Hit) (${historyCounts.loss})`],
+                    ["active", `Active (${historyCounts.active})`],
+                    ["time", `Time Closed (${historyCounts.time})`],
                     ["LONG", "LONG"],
                     ["SHORT", "SHORT"],
                   ] as const
@@ -1125,6 +1249,13 @@ export default function Terminal({
                     realizedPnlPct: closed ? item.leveragedPnlPct ?? 0 : null,
                     finalResult,
                     exitPrice: item.exitPrice ?? item.closePrice ?? null,
+                    status: item.status,
+                    result: item.result,
+                    tp1HitAt: item.tp1HitAt,
+                    tp2HitAt: item.tp2HitAt,
+                    tp3HitAt: item.tp3HitAt,
+                    slHitAt: item.slHitAt,
+                    pnlPercent: item.pnlPercent,
                   };
                 })}
               />
@@ -1177,7 +1308,6 @@ export default function Terminal({
               ["derivatives", "OI & Funding"],
               ["analyst", "Market Analyst"],
               ["listings", "Listings"],
-              ["history", "History"],
               ["performance", "Performance"],
               ["calculator", "Risk Suite"],
               ["alerts", "Alerts"],
@@ -1199,6 +1329,24 @@ export default function Terminal({
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new Event(OPEN_SHARE_EVENT));
+              setMoreOpen(false);
+            }}
+          >
+            Share
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              document.querySelector<HTMLButtonElement>(".install-btn")?.click();
+              setMoreOpen(false);
+            }}
+          >
+            Install App
+          </button>
         </div>
       ) : null}
       <nav className="bottom-nav">
@@ -1224,16 +1372,20 @@ export default function Terminal({
         ))}
         <button
           type="button"
-          className={moreOpen || ["whales", "derivatives", "analyst", "listings", "history", "performance", "calculator", "alerts", "backtest", "stories", "chat", "membership", "admin"].includes(view) ? "active" : ""}
-          onClick={() => setMoreOpen((open) => !open)}
+          className={view === "history" ? "active" : ""}
+          onClick={() => {
+            setView("history");
+            setMoreOpen(false);
+          }}
         >
-          More
+          History
         </button>
         <button
           type="button"
-          onClick={() => window.dispatchEvent(new Event(OPEN_SHARE_EVENT))}
+          className={moreOpen || ["whales", "derivatives", "analyst", "listings", "performance", "calculator", "alerts", "backtest", "stories", "chat", "membership", "admin"].includes(view) ? "active" : ""}
+          onClick={() => setMoreOpen((open) => !open)}
         >
-          Share
+          More
         </button>
       </nav>
     </div>

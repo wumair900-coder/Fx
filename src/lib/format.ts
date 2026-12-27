@@ -1,5 +1,4 @@
-export function priceDigits(value: number, scale?: number): number {
-  if (Number.isFinite(scale) && (scale as number) > 0) return Math.max(0, Math.min(12, Math.round(scale as number)));
+function dynamicPriceDigits(value: number): number {
   const abs = Math.abs(value);
   if (!Number.isFinite(abs) || abs === 0) return 4;
   if (abs >= 1000) return 2;
@@ -7,6 +6,18 @@ export function priceDigits(value: number, scale?: number): number {
   if (abs >= 0.01) return 6;
   if (abs >= 0.0001) return 8;
   return 10;
+}
+
+export function priceDigits(value: number, scale?: number): number {
+  const dynamic = dynamicPriceDigits(value);
+  if (Number.isFinite(scale) && (scale as number) > 0) {
+    const digits = Math.max(0, Math.min(12, Math.round(scale as number)));
+    const abs = Math.abs(value);
+    // Exchange scales such as 4 hide PEPE-style prices as 0.0000. Keep enough digits to show a non-zero value.
+    if (abs > 0 && Math.round(abs * 10 ** digits) === 0) return Math.max(digits, dynamic);
+    return digits;
+  }
+  return dynamic;
 }
 
 export function formatPrice(value: number, scale = 4): string {
