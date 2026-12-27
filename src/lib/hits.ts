@@ -36,7 +36,7 @@ export function canonicalStatus(status: string | null | undefined): SignalStatus
   if (value === "SL Hit" || value === "SL_HIT") return "SL_HIT";
   if (value === "Closed" || value === "CLOSED") return "CLOSED";
   if (value === "TIME_CLOSE" || value === "CLOSED_15M" || value === "15m Time Close" || value === "Time Close") return "TIME_CLOSE";
-  if (value === "CANCELLED" || value === "Cancelled") return "CANCELLED";
+  if (value === "CANCELLED" || value === "Cancelled" || value === "Canceled") return "CANCELLED";
   return "ACTIVE";
 }
 

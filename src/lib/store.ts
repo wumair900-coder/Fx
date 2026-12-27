@@ -598,6 +598,16 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
     };
     await writeHistorySnapshot(snapshot);
     await logEvent(signal.id, "CREATED", "ACTIVE", signal.entry, 0, { symbol: signal.symbol, origin, leverage: persisted.leverage }, createdAt);
+    const { alertNewSignal } = await import("./alerts");
+    await alertNewSignal({
+      id: persisted.id,
+      symbol: persisted.symbol,
+      direction: persisted.direction,
+      timeframe: persisted.timeframe,
+      entry: persisted.entry,
+    }).catch((error) => {
+      console.error("New-signal alert failed", error);
+    });
     saved.push(snapshot);
   }
   return saved;

@@ -1060,6 +1060,120 @@ tr.clickable:hover td { background: var(--bg-hover); }
   display: none;
 }
 
+.risk-card {
+  padding: 16px;
+  margin-bottom: 12px;
+}
+
+.risk-card h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.risk-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.leverage-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+
+.leverage-row .pill {
+  cursor: pointer;
+}
+
+.pref-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pref-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.journal-area {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.journal-area textarea,
+.risk-card input:not([type="checkbox"]),
+.risk-card select,
+.risk-card textarea {
+  width: 100%;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.pref-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--gold);
+}
+
+.history-table table {
+  font-size: 12px;
+}
+
+.history-table th,
+.history-table td {
+  padding: 8px 8px;
+  white-space: normal;
+}
+
+.history-table td.num {
+  white-space: nowrap;
+}
+
+.journal-area textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.journal-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.journal-item {
+  padding: 12px;
+}
+
+.performance-bar {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 12px;
+}
+
+.performance-cards {
+  display: none;
+}
+
+@media (max-width: 820px) {
+  .risk-grid,
+  .pref-grid { grid-template-columns: 1fr; }
+  .performance-cards { display: grid; }
+  .risk-card .table-wrap { display: none; }
+}
+
 .bottom-nav {
   display: none;
 }

@@ -76,6 +76,28 @@ export function tradeCloseLabel(signal: {
   return "Live / Open";
 }
 
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const totalSeconds = Math.floor(ms / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
+export function tradeDurationMs(openedAt: string | null | undefined, closedAt?: string | null, now = Date.now()) {
+  if (!openedAt) return null;
+  const start = new Date(openedAt).getTime();
+  if (Number.isNaN(start)) return null;
+  const end = closedAt ? new Date(closedAt).getTime() : now;
+  if (Number.isNaN(end)) return null;
+  return Math.max(0, end - start);
+}
+
 export function signedClass(value: number): string {
   if (value > 0) return "up";
   if (value < 0) return "down";
