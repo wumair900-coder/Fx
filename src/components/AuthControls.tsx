@@ -7,7 +7,8 @@ export type SessionUser = {
   id: string;
   email: string;
   name: string;
-  role: "owner" | "viewer";
+  role: "owner" | "admin" | "viewer";
+  subscriptionTier?: "free" | "premium" | "vip";
 };
 
 export default function AuthControls({
@@ -76,6 +77,7 @@ export default function AuthControls({
           <span className="pill auth-name">
             {user.name}
             {user.role === "owner" ? <b className="owner-badge">Owner</b> : null}
+            {user.role === "admin" ? <b className="owner-badge">Admin</b> : null}
           </span>
           <button className="btn" type="button" onClick={() => signOut()} disabled={busy}>
             Sign out
@@ -91,7 +93,7 @@ export default function AuthControls({
             <div className="install-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" onClick={() => setOpen(false)}>
               <div className="install-card share-card" onClick={(event) => event.stopPropagation()}>
                 <h2 id="auth-title">{mode === "login" ? "Sign in" : "Create account"}</h2>
-                <p>Signals stay public. An account is only needed for owner controls.</p>
+                <p>Signals stay public. Sign in to post stories, join chat, and manage membership.</p>
                 {mode === "signup" ? (
                   <label className="share-field">
                     <span>Name</span>

@@ -8,7 +8,11 @@ export type AuthUser = {
   id: string;
   email: string;
   name: string;
-  role: "owner" | "viewer";
+  role: "owner" | "admin" | "viewer";
+  subscriptionTier: "free" | "premium" | "vip";
+  subscriptionExpiresAt: string | null;
+  banned: boolean;
+  mutedUntil: string | null;
 };
 
 type UserRow = {
@@ -17,7 +21,13 @@ type UserRow = {
   name: string;
   password_hash: string;
   role: string;
+  subscription_tier?: string | null;
+  subscription_expires_at?: string | Date | null;
+  banned?: boolean | string | null;
+  muted_until?: string | Date | null;
 };
+
+const USER_COLUMNS = `id, email, name, password_hash, role, subscription_tier, subscription_expires_at, banned, muted_until`;
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
@@ -88,12 +98,24 @@ export function cookieFromRequest(request: Request) {
   return match ? decodeURIComponent(match.slice(SESSION_COOKIE.length + 1)) : undefined;
 }
 
+function isoOrNull(value: string | Date | null | undefined) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 function publicUser(row: UserRow): AuthUser {
+  const role = row.role === "owner" || row.role === "admin" ? row.role : "viewer";
+  const tier = row.subscription_tier === "premium" || row.subscription_tier === "vip" ? row.subscription_tier : "free";
   return {
     id: row.id,
     email: row.email,
     name: row.name,
-    role: row.role === "owner" ? "owner" : "viewer",
+    role,
+    subscriptionTier: tier,
+    subscriptionExpiresAt: isoOrNull(row.subscription_expires_at),
+    banned: row.banned === true || row.banned === "t" || row.banned === "true",
+    mutedUntil: isoOrNull(row.muted_until),
   };
 }
 
@@ -131,15 +153,28 @@ export async function createUser(input: { email: string; password: string; name:
     [id, email, name, hashPassword(password), role],
   );
   if (role === "owner") await linkUnownedSignals(id);
-  return publicUser({ id, email, name, password_hash: "", role });
+  return publicUser({
+    id,
+    email,
+    name,
+    password_hash: "",
+    role,
+    subscription_tier: "free",
+    subscription_expires_at: null,
+    banned: false,
+    muted_until: null,
+  });
 }
 
 export async function authenticateUser(emailInput: string, password: string) {
   const email = normalizeEmail(emailInput);
-  const rows = await sql<UserRow>(`select id, email, name, password_hash, role from users where email = $1 limit 1`, [email]);
+  const rows = await sql<UserRow>(`select ${USER_COLUMNS} from users where email = $1 limit 1`, [email]);
   const row = rows[0];
   if (!row || !verifyPassword(password, row.password_hash)) {
     throw new Error("Email or password is incorrect");
+  }
+  if (row.banned === true || row.banned === "t" || row.banned === "true") {
+    throw new Error("This account is banned");
   }
   if (row.role === "owner") await linkUnownedSignals(row.id);
   return publicUser(row);
@@ -169,7 +204,8 @@ export async function userFromRequest(request: Request) {
   const parsed = readSessionValue(cookieFromRequest(request), secret);
   if (!parsed) return null;
   const rows = await sql<UserRow & { expires_at: string | Date; token_hash: string }>(
-    `select u.id, u.email, u.name, u.password_hash, u.role, s.expires_at, s.token_hash
+    `select u.id, u.email, u.name, u.password_hash, u.role, u.subscription_tier, u.subscription_expires_at,
+            u.banned, u.muted_until, s.expires_at, s.token_hash
      from user_sessions s
      join users u on u.id = s.user_id
      where s.id = $1
@@ -186,7 +222,18 @@ export async function userFromRequest(request: Request) {
   const a = Buffer.from(row.token_hash);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  return publicUser(row);
+  const user = publicUser(row);
+  if (user.banned) return null;
+  return user;
+}
+
+export async function requireAdmin(request: Request) {
+  const user = await userFromRequest(request);
+  if (!user) return { user: null, response: Response.json({ error: "Sign in required" }, { status: 401 }) };
+  if (user.role !== "owner" && user.role !== "admin") {
+    return { user, response: Response.json({ error: "Admin access required" }, { status: 403 }) };
+  }
+  return { user, response: null };
 }
 
 export async function requireOwner(request: Request) {

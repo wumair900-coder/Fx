@@ -70,7 +70,7 @@ function isoFromUnix(seconds: number) {
 }
 
 function isClosedStatus(status: SignalStatus) {
-  return status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE";
+  return status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE" || status === "CANCELLED";
 }
 
 export function evaluateHits(input: {

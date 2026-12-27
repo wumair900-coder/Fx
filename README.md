@@ -13,6 +13,7 @@ Live MEXC Futures scanner and technical signal terminal.
 - Exchange prints are labeled separately from inferred or estimated metrics
 - 20x leverage and risk suite, persisted guardrails, and a trading journal
 - Database-backed performance tracker, complete trade history, and alert center with optional Telegram delivery
+- 24-hour community stories, live chat rooms, Free/Premium/VIP membership, and an owner/admin panel
 
 ## Local development
 
