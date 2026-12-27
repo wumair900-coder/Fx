@@ -1519,15 +1519,25 @@ tr.clickable:hover td { background: var(--bg-hover); }
     gap: 8px;
     flex-wrap: nowrap;
   }
+  .topbar { flex-wrap: nowrap; }
   .top-meta {
+    flex: 1;
     flex-wrap: nowrap;
-    overflow-x: auto;
-    max-width: 58%;
+    overflow: hidden;
+    justify-content: flex-end;
+    max-width: none;
   }
   .top-meta .auto-refresh,
   .top-meta .install-btn,
   .top-meta .share-btn,
+  .top-meta .pill:nth-child(2),
   .brand p.paper-notice { display: none; }
+  .auth-controls .btn,
+  .auth-controls button {
+    white-space: nowrap;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
   .toolbar { margin-bottom: 8px; }
   .toolbar h2 { font-size: 16px; }
   .toolbar p { display: none; }
