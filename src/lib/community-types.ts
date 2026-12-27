@@ -1,7 +1,8 @@
 export type UserRole = "owner" | "admin" | "viewer";
 export type SubscriptionTier = "free" | "premium" | "vip";
-export type StoryKind = "text" | "image" | "video";
+export type StoryKind = "text" | "image" | "video" | "signal";
 export type StoryStatus = "pending" | "approved" | "removed";
+export type StoryGradient = "emerald" | "gold" | "cyan" | "crimson" | "midnight";
 export type ChatRoomKind = "public" | "coin" | "signal";
 
 export type CommunityUser = {
@@ -13,6 +14,20 @@ export type CommunityUser = {
   subscriptionExpiresAt: string | null;
   banned: boolean;
   mutedUntil: string | null;
+};
+
+export type SignalSnapshot = {
+  symbol: string;
+  direction: "LONG" | "SHORT";
+  timeframe: string;
+  entry: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  sl: number;
+  leverage: number;
+  timestamp: string;
+  priceScale: number;
 };
 
 export type StoryItem = {
@@ -28,12 +43,19 @@ export type StoryItem = {
   likeCount: number;
   likedByMe: boolean;
   replyCount: number;
+  caption: string | null;
+  bgGradient: StoryGradient | null;
+  mediaType: string | null;
+  signalSnapshot: SignalSnapshot | null;
+  viewerCount: number;
+  viewedByMe: boolean;
 };
 
 export type StoryGroup = {
   userId: string;
   userName: string;
   stories: StoryItem[];
+  hasUnviewed: boolean;
 };
 
 export type StoryReply = {
@@ -88,10 +110,14 @@ export const TIER_RANK: Record<SubscriptionTier, number> = {
 };
 
 export const STORY_TTL_MS = 24 * 60 * 60 * 1000;
+export const STORY_SLIDE_MS = 5500;
 export const MAX_STORY_TEXT = 500;
+export const MAX_STORY_CAPTION = 280;
 export const MAX_REPLY_TEXT = 280;
 export const MAX_CHAT_TEXT = 500;
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 8 * 1024 * 1024;
+export const MAX_STORY_IMAGE_DATA_CHARS = 900_000;
+export const STORY_GRADIENTS = ["emerald", "gold", "cyan", "crimson", "midnight"] as const;
 export const CHAT_RATE_LIMIT = 8;
 export const CHAT_RATE_WINDOW_MS = 30_000;

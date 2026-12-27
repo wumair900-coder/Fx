@@ -3,6 +3,7 @@ import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import PwaRegister from "@/components/PwaRegister";
 import "./globals.css";
 import "./phase3.css";
+import "./stories.css";
 
 const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],

@@ -19,6 +19,7 @@ import AnnouncementBanner from "./AnnouncementBanner";
 import CommunityChat from "./CommunityChat";
 import MembershipPanel from "./MembershipPanel";
 import StoriesPanel from "./StoriesPanel";
+import HomeStories from "./stories/HomeStories";
 import { useMexcSocket } from "@/hooks/useMexcSocket";
 import {
   formatChangePct,
@@ -855,7 +856,7 @@ export default function Terminal({
           <ErrorBoundary label="terminal">
           {error ? <div className="error-banner">{error}. Prices are never invented; retry when MEXC responds.</div> : null}
           <AnnouncementBanner />
-          {view === "stories" && <StoriesPanel session={session} />}
+          {view === "stories" && <StoriesPanel session={session} signals={signals} />}
           {view === "chat" && <CommunityChat session={session} />}
           {view === "membership" && <MembershipPanel session={session} />}
           {view === "admin" && <AdminPanel session={session} />}
@@ -878,6 +879,7 @@ export default function Terminal({
 
           {view === "signals" && (
             <>
+              <HomeStories session={session} signals={signals} />
               <div className="toolbar">
                 <div>
                   <h2>Daily Signals</h2>
