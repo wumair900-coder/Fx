@@ -35,11 +35,11 @@ export default function LiquidationHeatmapPanel({
         <span className="muted">Updated {formatTime(heatmap.lastUpdated)}</span>
       </div>
       <div className="heatmap-track" role="img" aria-label="Estimated liquidation intensity by price">
-        {heatmap.bins.map((bin) => {
+        {heatmap.bins.map((bin, index) => {
           const above = bin.mid >= heatmap.markPrice;
           const width = Math.max(6, (bin.intensity / maxIntensity) * 100);
           return (
-            <div key={`${bin.priceLow}-${bin.priceHigh}`} className={`heatmap-row ${above ? "short-liq" : "long-liq"} ${bin.cluster ? "cluster" : ""} ${bin.sweepArea ? "sweep" : ""}`}>
+            <div key={`${bin.priceLow}-${bin.priceHigh}-${index}`} className={`heatmap-row ${above ? "short-liq" : "long-liq"} ${bin.cluster ? "cluster" : ""} ${bin.sweepArea ? "sweep" : ""}`}>
               <span className="num heatmap-price">{formatPrice(bin.mid, priceScale)}</span>
               <span className="heatmap-bar-wrap">
                 <span className="heatmap-bar" style={{ width: `${width}%` }} />
@@ -53,15 +53,15 @@ export default function LiquidationHeatmapPanel({
         })}
       </div>
       <div className="zone-row">
-        {heatmap.zones.map((zone) => (
-          <span key={`${zone.side}-${zone.leverage}`} className="activity-badge">
+        {heatmap.zones.map((zone, index) => (
+          <span key={`${zone.side}-${zone.leverage}-${index}`} className="activity-badge">
             {zone.leverage}x {zone.side === "long" ? "L" : "S"} {formatPrice(zone.price, priceScale)}
           </span>
         ))}
       </div>
       <h3>Liquidity clusters</h3>
-      {heatmap.clusters.length ? heatmap.clusters.map((cluster) => (
-        <div key={`${cluster.side}-${cluster.price}`} className="intel-row">
+      {heatmap.clusters.length ? heatmap.clusters.map((cluster, index) => (
+        <div key={`${cluster.side}-${cluster.price}-${index}`} className="intel-row">
           <span>{cluster.label}</span>
           <span className="num">{formatPrice(cluster.price, priceScale)}</span>
         </div>

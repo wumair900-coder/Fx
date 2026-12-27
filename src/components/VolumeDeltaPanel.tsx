@@ -53,9 +53,9 @@ export default function VolumeDeltaPanel({ delta }: { delta: VolumeDeltaSnapshot
         {(() => {
           const recent = delta.cvdSeries.slice(-24);
           const peak = Math.max(...recent.map((point) => Math.abs(point.delta)), 1);
-          return recent.map((point) => (
+          return recent.map((point, index) => (
             <span
-              key={`${point.time}-${point.cvd}`}
+              key={`${point.time}-${point.cvd}-${index}`}
               className={point.delta >= 0 ? "cvd-bar up-bar" : "cvd-bar down-bar"}
               style={{ height: `${Math.min(100, Math.max(8, (Math.abs(point.delta) / peak) * 100))}%` }}
               title={`${point.delta >= 0 ? "Buy" : "Sell"} ${Math.abs(point.delta)}`}
@@ -64,8 +64,8 @@ export default function VolumeDeltaPanel({ delta }: { delta: VolumeDeltaSnapshot
         })()}
       </div>
       <h3>15m candle taker volume</h3>
-      {covered.length ? covered.map((row) => (
-        <div key={row.time} className="intel-row">
+      {covered.length ? covered.map((row, index) => (
+        <div key={`${row.time}-${index}`} className="intel-row">
           <span>{formatTime(new Date(row.time * 1000).toISOString())}</span>
           <span className="num">
             Buy {formatCompact(row.takerBuyVolume)} · Sell {formatCompact(row.takerSellVolume)} · Δ {formatCompact(row.delta)}

@@ -159,6 +159,18 @@ export function detectStructureBreaks(candles: Candle[], swings: SwingPoint[]): 
   return breaks;
 }
 
+function uniqueByKey<T>(items: T[], keyOf: (item: T) => string) {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const item of items) {
+    const key = keyOf(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
+}
+
 export function detectOrderBlocks(candles: Candle[], breaks: StructureBreak[]): OrderBlock[] {
   const blocks: OrderBlock[] = [];
   for (const brk of breaks) {
@@ -174,7 +186,7 @@ export function detectOrderBlocks(candles: Candle[], breaks: StructureBreak[]): 
       bosTime: brk.time,
     });
   }
-  return blocks.slice(-8);
+  return uniqueByKey(blocks, (block) => `${block.time}-${block.direction}-${block.high}-${block.low}`).slice(-8);
 }
 
 export function detectFairValueGaps(candles: Candle[]): FairValueGap[] {
@@ -213,7 +225,7 @@ export function detectFairValueGaps(candles: Candle[]): FairValueGap[] {
       });
     }
   }
-  return gaps.slice(-10);
+  return uniqueByKey(gaps, (gap) => `${gap.time}-${gap.direction}-${gap.low}-${gap.high}`).slice(-10);
 }
 
 export function detectLiquiditySweeps(candles: Candle[], swings: SwingPoint[]): LiquiditySweep[] {
@@ -241,7 +253,7 @@ export function detectLiquiditySweeps(candles: Candle[], swings: SwingPoint[]): 
       });
     }
   }
-  return sweeps.slice(-8);
+  return uniqueByKey(sweeps, (sweep) => `${sweep.time}-${sweep.side}-${sweep.swingPrice}`).slice(-8);
 }
 
 export function keyLevels(candles: Candle[], swings: SwingPoint[]) {

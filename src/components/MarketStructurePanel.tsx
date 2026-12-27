@@ -77,38 +77,38 @@ export default function MarketStructurePanel({
         <div className="stat"><span>Closed candle</span><strong className="num">{candleTime(structure.lastCandleTime)}</strong></div>
       </div>
       <h3>BOS & CHoCH</h3>
-      {structure.breaks.length ? structure.breaks.slice().reverse().map((item) => (
-        <div key={`${item.kind}-${item.time}-${item.direction}`} className="intel-row">
+      {structure.breaks.length ? structure.breaks.slice().reverse().map((item, index) => (
+        <div key={`${item.kind}-${item.time}-${item.direction}-${item.swingTime}-${index}`} className="intel-row">
           <span>{item.kind} {item.direction} · swing {formatPrice(item.swingPrice, priceScale)}</span>
           <span className="num">{formatPrice(item.price, priceScale)} · {candleTime(item.time)}</span>
         </div>
       )) : <p className="muted">No confirmed BOS or CHoCH on the closed-candle sample.</p>}
       <h3>Order blocks</h3>
-      {structure.orderBlocks.length ? structure.orderBlocks.slice().reverse().map((block) => (
-        <div key={`${block.time}-${block.direction}`} className="intel-row">
+      {structure.orderBlocks.length ? structure.orderBlocks.slice().reverse().map((block, index) => (
+        <div key={`${block.time}-${block.direction}-${block.bosTime}-${index}`} className="intel-row">
           <span>{block.direction} order block</span>
           <span className="num">{formatPrice(block.low, priceScale)} – {formatPrice(block.high, priceScale)}</span>
         </div>
       )) : <p className="muted">No order block identified after the latest structure breaks.</p>}
       <h3>Fair value gaps</h3>
-      {structure.fairValueGaps.length ? structure.fairValueGaps.slice().reverse().map((gap) => (
-        <div key={`${gap.time}-${gap.direction}`} className="intel-row">
+      {structure.fairValueGaps.length ? structure.fairValueGaps.slice().reverse().map((gap, index) => (
+        <div key={`${gap.time}-${gap.direction}-${gap.low}-${gap.high}-${index}`} className="intel-row">
           <span>{gap.direction} FVG · {gap.filled ? "filled" : gap.mitigated ? "mitigated" : "unfilled"}</span>
           <span className="num">{formatPrice(gap.low, priceScale)} – {formatPrice(gap.high, priceScale)}</span>
         </div>
       )) : <p className="muted">No 3-candle fair value gap on this sample.</p>}
       <h3>Support & resistance</h3>
       <div className="zone-row">
-        {structure.support.map((price) => (
-          <span key={`s-${price}`} className="activity-badge">S {formatPrice(price, priceScale)}</span>
+        {structure.support.map((price, index) => (
+          <span key={`s-${price}-${index}`} className="activity-badge">S {formatPrice(price, priceScale)}</span>
         ))}
-        {structure.resistance.map((price) => (
-          <span key={`r-${price}`} className="activity-badge">R {formatPrice(price, priceScale)}</span>
+        {structure.resistance.map((price, index) => (
+          <span key={`r-${price}-${index}`} className="activity-badge">R {formatPrice(price, priceScale)}</span>
         ))}
       </div>
       <h3>Liquidity sweeps</h3>
-      {structure.liquiditySweeps.length ? structure.liquiditySweeps.slice().reverse().map((sweep) => (
-        <div key={`${sweep.time}-${sweep.side}`} className="intel-row">
+      {structure.liquiditySweeps.length ? structure.liquiditySweeps.slice().reverse().map((sweep, index) => (
+        <div key={`${sweep.time}-${sweep.side}-${sweep.swingPrice}-${index}`} className="intel-row">
           <span>{sweep.side === "buy_side" ? "Buy-side sweep" : "Sell-side sweep"} of {formatPrice(sweep.swingPrice, priceScale)}</span>
           <span className="num">{candleTime(sweep.time)}</span>
         </div>

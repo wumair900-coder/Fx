@@ -985,6 +985,35 @@ tr.clickable:hover td { background: var(--bg-hover); }
   font-size: 14px;
 }
 
+.intel-card .card-head {
+  align-items: center;
+  padding: 0 0 8px;
+}
+
+.intel-card .card-head h3 {
+  margin: 0;
+}
+
+.intel-card .intel-row {
+  font-size: 12px;
+  line-height: 1.4;
+  align-items: flex-start;
+}
+
+.intel-card .intel-row span:first-child {
+  min-width: 0;
+}
+
+.intel-card .intel-row span:last-child {
+  text-align: right;
+  flex: 0 1 46%;
+}
+
+.intel-card .card-head .activity-badge {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .intel-card p,
 .analysis-copy {
   color: #c5ced8;

@@ -204,6 +204,8 @@ async function main() {
   assert(breaks.some((item) => item.kind === "CHoCH" && item.direction === "bearish"), "bearish CHoCH should print after the bullish structure fails");
   const blocks = detectOrderBlocks(structureCandles, breaks);
   assert(blocks.some((block) => block.direction === "bullish" && block.high === 102.4 && block.low === 99.2), "bullish order block should be the last bearish candle before BOS");
+  const blockKeys = blocks.map((block) => `${block.time}-${block.direction}-${block.high}-${block.low}`);
+  assert(new Set(blockKeys).size === blockKeys.length, "order blocks must be unique");
   const gaps = detectFairValueGaps(structureCandles);
   assert(gaps.some((gap) => gap.direction === "bullish" && gap.low === 114 && gap.high === 116), "bullish FVG should span the 3-candle imbalance");
   const sweeps = detectLiquiditySweeps(structureCandles, swings);
