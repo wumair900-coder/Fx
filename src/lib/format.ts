@@ -140,7 +140,7 @@ export function copySignalText(signal: {
     `TP2: ${p(signal.tp2)}  (${formatPct(signal.tp2Pct / 100)})`,
     `TP3: ${p(signal.tp3)}  (${formatPct(signal.tp3Pct / 100)})`,
     `SL:  ${p(signal.sl)}  (${formatPct(-Math.abs(signal.slPct) / 100)})`,
-    `R:R ${signal.rr.toFixed(2)}   Confidence ${signal.confidence}%   Leverage ${signal.leverage ?? 20}x`,
+    `R:R ${signal.rr.toFixed(2)}   Confluence score ${signal.confidence}/100 (not a win probability)   Leverage ${signal.leverage ?? 20}x`,
     signal.grade ? `Grade: ${signal.grade}` : "",
     `Time: ${signal.timestamp}`,
     signal.shareUrl ? `Open UMAIR_FX: ${signal.shareUrl}` : "",

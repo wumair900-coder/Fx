@@ -45,6 +45,7 @@ export type PerformanceReport = {
   tp3Hits: number;
   slHits: number;
   cancelled: number;
+  closedTrades: number;
   winRate: number;
   avgProfit: number;
   avgLoss: number;
@@ -163,8 +164,17 @@ function periodize(trades: TradeHistoryRow[], keyOf: (iso: string) => string): P
     .sort((a, b) => b.period.localeCompare(a.period));
 }
 
+export function uniqueSignalsById(signals: HistorySignal[]) {
+  const byId = new Map<string, HistorySignal>();
+  for (const signal of signals) {
+    if (!signal?.id) continue;
+    byId.set(signal.id, signal);
+  }
+  return [...byId.values()];
+}
+
 export function buildPerformanceReport(signals: HistorySignal[], feePct = DEFAULT_FEE_PCT): PerformanceReport {
-  const trades = signals.map((signal) => decorateTrade(signal, feePct));
+  const trades = uniqueSignalsById(signals).map((signal) => decorateTrade(signal, feePct));
   const tp1Hits = trades.filter((s) => s.tp1HitAt || isTpStatus(s.status)).length;
   const tp2Hits = trades.filter((s) => s.tp2HitAt || s.status === "TP2_HIT" || s.status === "TP3_HIT").length;
   const tp3Hits = trades.filter((s) => s.tp3HitAt || s.status === "TP3_HIT").length;
@@ -182,6 +192,7 @@ export function buildPerformanceReport(signals: HistorySignal[], feePct = DEFAUL
     tp3Hits,
     slHits,
     cancelled,
+    closedTrades: decided.length,
     winRate: decided.length ? wins.length / decided.length : 0,
     avgProfit: avg(wins.map((s) => Number(s.realizedPnlPct) || 0)),
     avgLoss: avg(losses.map((s) => Number(s.realizedPnlPct) || 0)),

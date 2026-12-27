@@ -34,6 +34,7 @@ type PerformanceReport = {
   tp3Hits: number;
   slHits: number;
   cancelled: number;
+  closedTrades: number;
   winRate: number;
   avgProfit: number;
   avgLoss: number;
@@ -85,7 +86,7 @@ export default function PerformanceView({ feePct }: { feePct: string }) {
       <div className="toolbar">
         <div>
           <h2>Signal Performance Tracker</h2>
-          <p>Every figure is computed from saved Neon/Postgres signal rows. TP and SL still follow recorded-candle hit rules.</p>
+          <p>Every figure is computed from saved Neon/Postgres signal rows. Win rate = closed WIN / total closed trades. Open and cancelled signals are excluded, and each signal id is counted once. TP and SL still follow recorded-candle hit rules.</p>
         </div>
       </div>
       <section className="analytics-bar performance-bar">
@@ -93,7 +94,8 @@ export default function PerformanceView({ feePct }: { feePct: string }) {
         <div className="stat"><span>TP hits</span><strong className="num up">{report.tpHits}<small> TP1 {report.tp1Hits} · TP2 {report.tp2Hits} · TP3 {report.tp3Hits}</small></strong></div>
         <div className="stat"><span>SL hits</span><strong className="num down">{report.slHits}</strong></div>
         <div className="stat"><span>Cancelled</span><strong className="num">{report.cancelled}</strong></div>
-        <div className="stat"><span>Win rate</span><strong className="num">{pct(report.winRate)}</strong></div>
+        <div className="stat"><span>Closed trades</span><strong className="num">{report.closedTrades}</strong></div>
+        <div className="stat"><span>Win rate</span><strong className="num">{pct(report.winRate)}</strong><small> closed WIN / closed trades</small></div>
         <div className="stat"><span>Average PnL</span><strong className={`num ${report.avgPnl >= 0 ? "up" : "down"}`}>{formatLeveragedPnl(report.avgPnl)}</strong></div>
         <div className="stat"><span>Average profit</span><strong className="num up">{formatLeveragedPnl(report.avgProfit)}</strong></div>
         <div className="stat"><span>Average loss</span><strong className="num down">{formatLeveragedPnl(report.avgLoss)}</strong></div>

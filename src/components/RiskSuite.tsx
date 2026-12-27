@@ -335,6 +335,7 @@ export default function RiskSuite({
         </div>
         <div className="card risk-card">
           <h3>Position size calculator</h3>
+          <p className="muted">Size uses current account equity, risk %, entry, and stop-loss. It is never automatically increased after losses. Leverage is capped at 20x.</p>
           <div className="calc-grid">
             <label>Risk %<input className="num" value={riskPct} onChange={(e) => setRiskPct(e.target.value)} /></label>
             <label>Stop-loss<input className="num" value={sl} onChange={(e) => setSl(e.target.value)} /></label>

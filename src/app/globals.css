@@ -1041,6 +1041,107 @@ tr.clickable:hover td { background: var(--bg-hover); }
   padding: 8px 12px;
 }
 
+.score-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+}
+
+.heatmap-card h3,
+.intel-card h3 + .intel-row {
+  margin-top: 8px;
+}
+
+.heatmap-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.heatmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 11px;
+}
+
+.heatmap-track {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0 12px;
+}
+
+.heatmap-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 62px;
+  gap: 6px;
+  align-items: center;
+  font-size: 10px;
+}
+
+.heatmap-bar-wrap {
+  display: block;
+  height: 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+
+.heatmap-bar {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+}
+
+.heatmap-row.short-liq .heatmap-bar { background: #0ecb81; }
+.heatmap-row.long-liq .heatmap-bar { background: #f6465d; }
+.heatmap-row.cluster .heatmap-bar { box-shadow: 0 0 0 1px rgba(240, 185, 11, 0.7); }
+.heatmap-row.sweep { outline: 1px dashed rgba(240, 185, 11, 0.35); border-radius: 6px; }
+.heatmap-price, .heatmap-flags { color: var(--muted); }
+.heatmap-flags { text-align: right; }
+
+.cvd-spark {
+  width: 100%;
+  height: 72px;
+  margin: 8px 0;
+  background: #0f141a;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.cvd-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 48px;
+  margin: 0 0 10px;
+}
+
+.cvd-bar {
+  flex: 1;
+  min-width: 3px;
+  border-radius: 2px 2px 0 0;
+}
+
+.cvd-bar.up-bar { background: rgba(14, 203, 129, 0.8); }
+.cvd-bar.down-bar { background: rgba(246, 70, 93, 0.8); }
+
+.structure-tf { margin: 8px 0; }
+.overlay-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.intel-picker { margin-bottom: 12px; }
+
+@media (max-width: 420px) {
+  .heatmap-row { grid-template-columns: 70px minmax(0, 1fr) 52px; }
+  .heatmap-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .indicator-grid span {
   border: 1px solid var(--line);
   border-radius: 999px;
