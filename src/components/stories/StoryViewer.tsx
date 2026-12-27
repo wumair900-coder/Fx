@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { SessionUser } from "../AuthControls";
 import SignalStoryCard from "./SignalStoryCard";
-import { formatKsaDateTime } from "@/lib/ksaTime";
+import { formatKsaShortDateTime } from "@/lib/ksaTime";
 import { remainingStoryHours } from "@/lib/story-validate";
 import { STORY_SLIDE_MS, type StoryGroup, type StoryItem, type StoryReply } from "@/lib/community-types";
 import { getStoryVisitorId, markLocalStoryViewed, readJson } from "@/lib/storyClient";
@@ -24,7 +24,9 @@ export default function StoryViewer({
   const [index, setIndex] = useState(startIndex);
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [viewerCount, setViewerCount] = useState(group.stories[startIndex]?.viewerCount ?? 0);
+  const [viewerCount, setViewerCount] = useState<number | null>(
+    group.stories[startIndex]?.viewedByMe ? group.stories[startIndex]?.viewerCount ?? 0 : null,
+  );
   const [replies, setReplies] = useState<StoryReply[]>([]);
   const [replyText, setReplyText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -55,8 +57,11 @@ export default function StoryViewer({
       .then((res) => readJson<{ viewerCount?: number }>(res).then((json) => ({ res, json })))
       .then(({ res, json }) => {
         if (!cancelled && res.ok && typeof json.viewerCount === "number") setViewerCount(json.viewerCount);
+        else if (!cancelled) setViewerCount(current.viewerCount);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setViewerCount(current.viewerCount);
+      });
     fetch(`/api/stories/${current.id}/replies`, { cache: "no-store" })
       .then((res) => readJson<{ replies?: StoryReply[] }>(res))
       .then((json) => {
@@ -81,7 +86,7 @@ export default function StoryViewer({
           const upcoming = group.stories[index + 1];
           setIndex(index + 1);
           setProgress(0);
-          setViewerCount(upcoming?.viewerCount ?? 0);
+          setViewerCount(upcoming?.viewedByMe ? upcoming.viewerCount : null);
         }
       }
     }, 50);
@@ -102,7 +107,7 @@ export default function StoryViewer({
     const story = group.stories[next];
     setIndex(next);
     setProgress(0);
-    setViewerCount(story?.viewerCount ?? 0);
+    setViewerCount(story?.viewedByMe ? story.viewerCount : null);
   };
 
   const onPointerDown = () => {
@@ -206,13 +211,13 @@ export default function StoryViewer({
           <div>
             <strong>{current.userName}</strong>
             <small>
-              {formatKsaDateTime(current.createdAt)} · {hoursLeft}h left
+              {formatKsaShortDateTime(current.createdAt)} · {hoursLeft}h left
             </small>
           </div>
         </div>
         <div className="fx-story-viewer-tools">
-          <span className="fx-story-views" aria-label={`${viewerCount} views`}>
-            ◉ {viewerCount} views
+          <span className="fx-story-views" aria-label={viewerCount == null ? "Loading views" : `${viewerCount} ${viewerCount === 1 ? "view" : "views"}`}>
+            ◉ {viewerCount == null ? "…" : `${viewerCount} ${viewerCount === 1 ? "view" : "views"}`}
           </span>
           {canDelete ? (
             <button
