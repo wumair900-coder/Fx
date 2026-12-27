@@ -1,6 +1,6 @@
 import { getAppSettings, scannerRulesFromSettings } from "./settings";
 import { mapLimit, readCache, readDiskCache, withInflight, writeCache } from "./cache";
-import { analyzeCandles } from "./engine";
+import { analyzeCandles, displaySignalStatus, recommendedLeverage, trendFromEmas } from "./engine";
 import {
   getContractDetails,
   getKlines,
@@ -22,6 +22,7 @@ import type {
   Ticker,
   Timeframe,
 } from "./types";
+import { EXPECTED_DURATION } from "./types";
 
 export type MarketSnapshot = {
   details: ContractDetail[];
@@ -68,6 +69,7 @@ export async function getMarketSnapshot(scope: "usdt" | "all" = "usdt"): Promise
       high24: ticker.high24Price,
       low24: ticker.lower24Price,
       fundingRate: ticker.fundingRate,
+      holdVol: Number(ticker.holdVol ?? 0),
       isNew: Boolean(detail.isNew),
       isHot: Boolean(detail.isHot),
       maxLeverage: detail.maxLeverage,
@@ -141,8 +143,8 @@ export async function analyzeSymbol(
     const [klines, higher, book, deals] = await Promise.all([
       getKlines(symbol, timeframe, 280),
       getKlines(symbol, "4h", 120),
-      getOrderBook(symbol),
-      getRecentDeals(symbol),
+      getOrderBook(symbol, detail.contractSize),
+      getRecentDeals(symbol, detail.contractSize),
     ]);
     if (klines.meta.source === "fallback" || higher.meta.source === "fallback" || !klines.data.length || !higher.data.length) {
       return {
@@ -168,7 +170,7 @@ export async function analyzeSymbol(
       timeframe,
       source,
       book,
-      whales: summarizeWhaleFlow(deals),
+      whales: summarizeWhaleFlow(deals, 1),
       rules: scannerRulesFromSettings(settings),
       relaxed,
     });
@@ -199,6 +201,46 @@ export async function analyzeSymbol(
         live: market.meta.live,
       },
     };
+  }
+}
+
+export async function attachLiveMarket(signals: Signal[]): Promise<Signal[]> {
+  if (!signals.length) return signals;
+  try {
+    const market = await getMarketSnapshot("all");
+    return signals.map((signal) => {
+      const ticker = market.tickers.find((item) => item.symbol === signal.symbol);
+      const listing = market.listings.find((item) => item.symbol === signal.symbol);
+      if (!ticker) return signal;
+      return {
+        ...signal,
+        lastPrice: ticker.lastPrice,
+        currentPrice: ticker.lastPrice,
+        change24h: ticker.riseFallRate,
+        amount24: listing?.amount24 ?? ticker.amount24,
+        volume24: listing?.volume24 ?? ticker.volume24,
+        fundingRate: ticker.fundingRate,
+        analysis: signal.analysis || (signal.reasons || []).join(". "),
+        expectedDuration: signal.expectedDuration || EXPECTED_DURATION[signal.timeframe],
+        displayStatus: displaySignalStatus(signal.status),
+        trendDirection:
+          signal.trendDirection ||
+          trendFromEmas(
+            ticker.lastPrice,
+            signal.indicators?.ema9 ?? ticker.lastPrice,
+            signal.indicators?.ema21 ?? ticker.lastPrice,
+            signal.indicators?.ema50 ?? ticker.lastPrice,
+          ),
+        recommendedLeverage:
+          signal.recommendedLeverage ||
+          recommendedLeverage(
+            signal.indicators?.atr14 && ticker.lastPrice ? (signal.indicators.atr14 / ticker.lastPrice) * 100 : 1,
+            signal.leverageMax || 20,
+          ),
+      };
+    });
+  } catch {
+    return signals;
   }
 }
 

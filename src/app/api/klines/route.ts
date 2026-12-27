@@ -1,6 +1,6 @@
 import { getKlines } from "@/lib/mexc";
-import type { Timeframe } from "@/lib/types";
-import { TIMEFRAMES } from "@/lib/types";
+import type { ChartTimeframe } from "@/lib/types";
+import { CHART_TIMEFRAMES } from "@/lib/types";
 
 export const maxDuration = 30;
 
@@ -9,7 +9,9 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const symbol = (url.searchParams.get("symbol") || "").toUpperCase();
     const tfParam = url.searchParams.get("tf") || "1h";
-    const timeframe: Timeframe = TIMEFRAMES.includes(tfParam as Timeframe) ? (tfParam as Timeframe) : "1h";
+    const timeframe: ChartTimeframe = CHART_TIMEFRAMES.includes(tfParam as ChartTimeframe)
+      ? (tfParam as ChartTimeframe)
+      : "1h";
     if (!symbol) {
       return Response.json({ error: "symbol is required" }, { status: 400 });
     }
