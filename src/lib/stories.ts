@@ -5,6 +5,8 @@ import {
   MAX_REPLY_TEXT,
   MAX_STORY_TEXT,
   STORY_TTL_MS,
+  type SignalSnapshot,
+  type StoryGradient,
   type StoryGroup,
   type StoryItem,
   type StoryKind,
@@ -13,6 +15,15 @@ import {
 } from "./community-types";
 import { sql } from "./db";
 import { assertMediaSize, detectMediaKind, sanitizeText } from "./media";
+import {
+  isStoryExpired,
+  normalizeGradient,
+  parseImageDataUrl,
+  parseSignalSnapshot,
+  sanitizeOptionalCaption,
+  sanitizeStoryText,
+  viewerKeyFor,
+} from "./story-validate";
 
 type StoryRow = {
   id: string;
@@ -27,6 +38,13 @@ type StoryRow = {
   like_count: number | string;
   liked_by_me: boolean | string | number | null;
   reply_count: number | string;
+  caption?: string | null;
+  bg_gradient?: string | null;
+  media_type?: string | null;
+  signal_snapshot?: SignalSnapshot | string | null;
+  image_data?: string | null;
+  viewer_count?: number | string | null;
+  viewed_by_me?: boolean | string | number | null;
 };
 
 function iso(value: string | Date) {
@@ -41,55 +59,117 @@ function newId(prefix: string) {
   return `${prefix}_${randomBytes(8).toString("hex")}`;
 }
 
+function asKind(kind: string): StoryKind {
+  if (kind === "image" || kind === "video" || kind === "signal") return kind;
+  return "text";
+}
+
+function parseSnapshot(value: SignalSnapshot | string | null | undefined): SignalSnapshot | null {
+  if (!value) return null;
+  if (typeof value === "string") {
+    try {
+      return parseSignalSnapshot(JSON.parse(value));
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return parseSignalSnapshot(value);
+  } catch {
+    return null;
+  }
+}
+
 function toStory(row: StoryRow): StoryItem {
+  const mediaUrl = row.media_id ? `/api/stories/media/${row.media_id}` : row.image_data || null;
   return {
     id: row.id,
     userId: row.user_id,
     userName: row.user_name,
-    kind: (row.kind === "image" || row.kind === "video" ? row.kind : "text") as StoryKind,
+    kind: asKind(row.kind),
     body: row.body,
-    mediaUrl: row.media_id ? `/api/stories/media/${row.media_id}` : null,
+    mediaUrl,
     status: (row.status === "approved" || row.status === "removed" ? row.status : "pending") as StoryStatus,
     createdAt: iso(row.created_at),
     expiresAt: iso(row.expires_at),
     likeCount: Number(row.like_count || 0),
     likedByMe: asBool(row.liked_by_me),
     replyCount: Number(row.reply_count || 0),
+    caption: row.caption ?? (row.kind === "text" ? null : row.body),
+    bgGradient: row.bg_gradient ? normalizeGradient(row.bg_gradient) : row.kind === "text" ? "emerald" : null,
+    mediaType: row.media_type ?? null,
+    signalSnapshot: parseSnapshot(row.signal_snapshot),
+    viewerCount: Number(row.viewer_count || 0),
+    viewedByMe: asBool(row.viewed_by_me),
   };
 }
 
 const STORY_SELECT = `
   s.id, s.user_id, u.name as user_name, s.kind, s.body, s.media_id, s.status, s.created_at, s.expires_at,
+  s.caption, s.bg_gradient, s.media_type, s.signal_snapshot, s.image_data, s.viewer_count,
   (select count(*) from story_likes l where l.story_id = s.id) as like_count,
   (select count(*) from story_replies r where r.story_id = s.id) as reply_count
 `;
 
-export async function listActiveStories(viewer: AuthUser | null) {
+export async function purgeExpiredStories() {
+  await sql(`delete from story_views where story_id in (select id from stories where expires_at <= now())`);
+  await sql(`delete from story_likes where story_id in (select id from stories where expires_at <= now())`);
+  await sql(`delete from story_replies where story_id in (select id from stories where expires_at <= now())`);
+  await sql(`delete from stories where expires_at <= now()`);
+  await sql(
+    `delete from story_media m
+     where not exists (select 1 from stories s where s.media_id = m.id)`,
+  );
+}
+
+function groupStories(rows: StoryRow[]): StoryGroup[] {
+  const groups = new Map<string, StoryGroup>();
+  for (const row of rows) {
+    const story = toStory(row);
+    const group = groups.get(story.userId) ?? {
+      userId: story.userId,
+      userName: story.userName,
+      stories: [],
+      hasUnviewed: false,
+    };
+    group.stories.push(story);
+    groups.set(story.userId, group);
+  }
+  return [...groups.values()].map((group) => {
+    group.stories.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+    group.hasUnviewed = group.stories.some((story) => !story.viewedByMe);
+    return group;
+  });
+}
+
+export async function listActiveStories(viewer: AuthUser | null, visitorId?: string | null) {
+  await purgeExpiredStories().catch(() => undefined);
   const admin = viewer ? isAdminRole(viewer.role) : false;
+  let viewerKey = "";
+  try {
+    viewerKey = viewerKeyFor(viewer?.id, visitorId);
+  } catch {
+    viewerKey = viewer?.id ? `user:${viewer.id}` : "";
+  }
   const rows = await sql<StoryRow>(
     `select ${STORY_SELECT},
-            exists(select 1 from story_likes l where l.story_id = s.id and l.user_id = $1) as liked_by_me
+            exists(select 1 from story_likes l where l.story_id = s.id and l.user_id = $1) as liked_by_me,
+            exists(select 1 from story_views v where v.story_id = s.id and v.viewer_key = $3) as viewed_by_me
      from stories s
      join users u on u.id = s.user_id
      where s.expires_at > now()
        and s.status <> 'removed'
        and (s.status = 'approved' or $2 or s.user_id = $1)
      order by s.created_at desc`,
-    [viewer?.id ?? "", admin],
+    [viewer?.id ?? "", admin, viewerKey],
   );
-  const groups = new Map<string, StoryGroup>();
-  for (const row of rows) {
-    const story = toStory(row);
-    const group = groups.get(story.userId) ?? { userId: story.userId, userName: story.userName, stories: [] };
-    group.stories.push(story);
-    groups.set(story.userId, group);
-  }
-  return [...groups.values()];
+  return groupStories(rows);
 }
 
 export async function listStoriesForModeration() {
+  await purgeExpiredStories().catch(() => undefined);
   const rows = await sql<StoryRow>(
-    `select ${STORY_SELECT}, false as liked_by_me
+    `select ${STORY_SELECT}, false as liked_by_me, false as viewed_by_me
      from stories s
      join users u on u.id = s.user_id
      where s.expires_at > now()
@@ -128,32 +208,78 @@ export async function createStory(input: {
   kind: StoryKind;
   body?: string | null;
   mediaId?: string | null;
+  caption?: string | null;
+  bgGradient?: string | null;
+  imageData?: string | null;
+  signalSnapshot?: unknown;
 }) {
   const createdAt = new Date();
   const expiresAt = new Date(createdAt.getTime() + STORY_TTL_MS);
   const status = isAdminRole(input.user.role) ? "approved" : "pending";
+  const caption = sanitizeOptionalCaption(input.caption ?? (input.kind === "text" ? null : input.body));
+  const bgGradient: StoryGradient | null = input.kind === "text" ? normalizeGradient(input.bgGradient) : null;
   let body: string | null = null;
+  let mediaId = input.mediaId ?? null;
+  let mediaType: string | null = input.kind === "text" ? "text" : input.kind;
+  let imageData: string | null = null;
+  let signalSnapshot: SignalSnapshot | null = null;
+
   if (input.kind === "text") {
-    body = sanitizeText(input.body || "", MAX_STORY_TEXT, "Story text");
+    body = sanitizeStoryText(input.body || "");
   } else if (input.body?.trim()) {
     body = sanitizeText(input.body, MAX_STORY_TEXT, "Story caption");
+  } else if (caption) {
+    body = caption;
   }
-  if (input.kind !== "text") {
-    if (!input.mediaId) throw new Error("Media upload is required");
+
+  if (input.imageData && (input.kind === "image" || input.kind === "signal")) {
+    const parsed = parseImageDataUrl(input.imageData);
+    const media = await saveStoryMedia(input.user.id, parsed.bytes, parsed.mimeType);
+    mediaId = media.id;
+    mediaType = media.mimeType;
+    imageData = null;
+  }
+
+  if (input.kind === "signal") {
+    if (input.signalSnapshot) signalSnapshot = parseSignalSnapshot(input.signalSnapshot);
+    if (!signalSnapshot && !mediaId) throw new Error("Pick a live signal or upload a signal screenshot");
+    mediaType = mediaType || "signal";
+  }
+
+  if (input.kind === "image" || input.kind === "video") {
+    if (!mediaId) throw new Error("Media upload is required");
     const media = await sql<{ id: string; mime_type: string; user_id: string }>(
       `select id, mime_type, user_id from story_media where id = $1 limit 1`,
-      [input.mediaId],
+      [mediaId],
     );
     if (!media[0] || media[0].user_id !== input.user.id) throw new Error("Upload not found");
     const mime = media[0].mime_type;
     if (input.kind === "image" && !mime.startsWith("image/")) throw new Error("Image story requires an image upload");
     if (input.kind === "video" && !mime.startsWith("video/")) throw new Error("Video story requires a video upload");
+    mediaType = mime;
   }
+
   const id = newId("story");
   await sql(
-    `insert into stories (id, user_id, kind, body, media_id, status, created_at, expires_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [id, input.user.id, input.kind, body, input.mediaId ?? null, status, createdAt.toISOString(), expiresAt.toISOString()],
+    `insert into stories (
+       id, user_id, kind, body, media_id, status, created_at, expires_at,
+       media_type, image_data, caption, bg_gradient, signal_snapshot, viewer_count
+     ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,0)`,
+    [
+      id,
+      input.user.id,
+      input.kind,
+      body,
+      mediaId,
+      status,
+      createdAt.toISOString(),
+      expiresAt.toISOString(),
+      mediaType,
+      imageData,
+      caption,
+      bgGradient,
+      signalSnapshot ? JSON.stringify(signalSnapshot) : null,
+    ],
   );
   return { id, status, createdAt: createdAt.toISOString(), expiresAt: expiresAt.toISOString() };
 }
@@ -165,7 +291,7 @@ async function activeStory(storyId: string) {
   );
   const row = rows[0];
   if (!row) throw new Error("Story not found");
-  if (new Date(row.expires_at).getTime() <= Date.now()) throw new Error("This story has expired");
+  if (isStoryExpired(row.expires_at)) throw new Error("This story has expired");
   if (row.status === "removed") throw new Error("Story not found");
   return row;
 }
@@ -231,6 +357,45 @@ export async function listStoryReplies(storyId: string, viewer: AuthUser | null)
       createdAt: iso(row.created_at),
     }),
   );
+}
+
+export async function recordStoryView(storyId: string, viewer: AuthUser | null, visitorId?: unknown) {
+  const story = await activeStory(storyId);
+  if (story.status !== "approved" && story.user_id !== viewer?.id && !(viewer && isAdminRole(viewer.role))) {
+    throw new Error("Story is awaiting moderation");
+  }
+  const viewerKey = viewerKeyFor(viewer?.id, visitorId);
+  await sql(
+    `insert into story_views (story_id, viewer_key, user_id) values ($1,$2,$3)
+     on conflict (story_id, viewer_key) do nothing`,
+    [storyId, viewerKey, viewer?.id ?? null],
+  );
+  const count = await sql<{ n: string | number }>(`select count(*) as n from story_views where story_id = $1`, [storyId]);
+  const viewerCount = Number(count[0]?.n || 0);
+  await sql(`update stories set viewer_count = $2 where id = $1`, [storyId, viewerCount]);
+  return { storyId, viewerCount, viewed: true };
+}
+
+export async function deleteOwnStory(storyId: string, user: AuthUser) {
+  const rows = await sql<{ id: string; user_id: string; media_id: string | null }>(
+    `select id, user_id, media_id from stories where id = $1 limit 1`,
+    [storyId],
+  );
+  const row = rows[0];
+  if (!row) throw new Error("Story not found");
+  if (row.user_id !== user.id && !isAdminRole(user.role)) throw new Error("You can only delete your own story");
+  await sql(`delete from story_views where story_id = $1`, [storyId]);
+  await sql(`delete from story_likes where story_id = $1`, [storyId]);
+  await sql(`delete from story_replies where story_id = $1`, [storyId]);
+  await sql(`delete from stories where id = $1`, [storyId]);
+  if (row.media_id) {
+    await sql(
+      `delete from story_media m
+       where m.id = $1 and not exists (select 1 from stories s where s.media_id = m.id)`,
+      [row.media_id],
+    );
+  }
+  return { id: storyId, deleted: true };
 }
 
 export async function moderateStory(storyId: string, admin: AuthUser, action: "approve" | "remove") {
