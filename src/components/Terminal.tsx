@@ -9,17 +9,21 @@ import InstallAppButton from "./InstallAppButton";
 import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
 import { AnalystView, DashboardView, DerivativesView, ScannerView, WhaleView } from "./IntelligenceViews";
+import AlertsView from "./AlertsView";
+import PerformanceView, { TradeHistoryTable } from "./PerformanceView";
+import RiskSuite from "./RiskSuite";
 import { useMexcSocket } from "@/hooks/useMexcSocket";
 import {
   formatChangePct,
   formatCompact,
+  formatDuration,
   formatFunding,
   formatPrice,
   formatTime,
   signedClass,
+  tradeDurationMs,
 } from "@/lib/format";
-import { statusLabel } from "@/lib/hits";
-import { formatLeveragedPnl } from "@/lib/leverage";
+import { formatLeveragedPnl, feeDragPct } from "@/lib/leverage";
 import { downloadText, historyToCsv } from "@/lib/vault";
 import type {
   AnalystReport,
@@ -47,6 +51,8 @@ type View =
   | "analyst"
   | "listings"
   | "history"
+  | "performance"
+  | "alerts"
   | "backtest"
   | "calculator";
 type HistoryFilter = "all" | "active" | "tp" | "sl" | "LONG" | "SHORT";
@@ -149,14 +155,6 @@ export default function Terminal({
   const [funding, setFunding] = useState("");
   const [sort, setSort] = useState("volume");
   const [scope, setScope] = useState<"usdt" | "all">("usdt");
-  const [calc, setCalc] = useState({
-    balance: "1000",
-    risk: "1",
-    leverage: "20",
-    entry: "",
-    sl: "",
-    tp: "",
-  });
 
   const loadMarket = useCallback(async () => {
     const res = await fetch(`/api/market?scope=${scope}`, { cache: "no-store" });
@@ -451,7 +449,7 @@ export default function Terminal({
           if (!overviewRef.current) throw err;
         }
         if (view === "signals" || view === "dashboard" || view === "analyst") await loadSignals(false);
-        if (view === "history") await loadHistory();
+        if (view === "history" || view === "performance") await loadHistory();
         if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
           await loadIntel().catch(() => undefined);
         }
@@ -488,7 +486,7 @@ export default function Terminal({
             const jobs: Promise<unknown>[] = [loadMarket().catch(() => undefined), checkLiveHits(true).catch(() => undefined)];
             if (view === "signals" || view === "charts" || view === "dashboard") jobs.push(loadSignals(false, true).catch(() => undefined));
             if (view === "listings") jobs.push(loadListings().catch(() => undefined));
-            if (view === "history") jobs.push(loadHistory().catch(() => undefined));
+            if (view === "history" || view === "performance") jobs.push(loadHistory().catch(() => undefined));
             if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
               jobs.push(loadIntel().catch(() => undefined));
             }
@@ -527,25 +525,6 @@ export default function Terminal({
       return true;
     });
   }, [history, historyFilter, historyQuery]);
-
-  const calcOut = useMemo(() => {
-    const balance = Number(calc.balance);
-    const riskPct = Number(calc.risk);
-    const leverage = Number(calc.leverage);
-    const entry = Number(calc.entry);
-    const sl = Number(calc.sl);
-    const tp = Number(calc.tp);
-    if (![balance, riskPct, leverage, entry, sl].every((n) => Number.isFinite(n) && n > 0) || entry === sl) {
-      return null;
-    }
-    const riskAmount = balance * (riskPct / 100);
-    const qty = riskAmount / Math.abs(entry - sl);
-    const notional = qty * entry;
-    const margin = notional / leverage;
-    const maxLoss = qty * Math.abs(entry - sl);
-    const profit = Number.isFinite(tp) && tp > 0 ? qty * Math.abs(tp - entry) : 0;
-    return { qty, notional, margin, maxLoss, profit, riskAmount };
-  }, [calc]);
 
   const sourceClass = !meta ? "cached" : meta.source === "live" ? "live" : meta.source === "cached" ? "cached" : "fallback";
   const sourceLabel = !meta
@@ -784,9 +763,11 @@ export default function Terminal({
               ["derivatives", "OI & Funding"],
               ["analyst", "Market Analyst"],
               ["listings", "Listings Explorer"],
-              ["history", "Signal History"],
+              ["history", "Trade History"],
+              ["performance", "Performance"],
+              ["calculator", "Risk Suite"],
+              ["alerts", "Alerts"],
               ["backtest", "Backtest (90d)"],
-              ["calculator", "Risk Calculator"],
             ] as const
           ).map(([id, label]) => (
             <button key={id} className={`nav-btn ${view === id ? "active" : ""}`} onClick={() => setView(id)} type="button">
@@ -1052,8 +1033,8 @@ export default function Terminal({
             <>
               <div className="toolbar">
                 <div>
-                  <h2>Saved History / Trade Log</h2>
-                  <p>Every signal, TP hit, and SL hit is stored in the database. Counters come from those saved rows.</p>
+                  <h2>Complete Trade History</h2>
+                  <p>Coin, side, entry, exit, TP/SL, leverage, immutable open/close times, duration, result, realized PnL, and fees from saved database rows.</p>
                 </div>
                 <div className="controls">
                   <button className="btn primary" type="button" disabled={checkingHits} onClick={() => checkLiveHits()}>
@@ -1103,205 +1084,61 @@ export default function Terminal({
                   placeholder="Search symbol"
                 />
               </div>
-              <div className="table-wrap history-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Pair</th>
-                      <th>Side</th>
-                      <th>Status</th>
-                      <th>Result</th>
-                      {session?.role === "owner" ? <th>Owner</th> : null}
-                      <th>Closed</th>
-                      <th>Lev PnL</th>
-                      <th>Entry</th>
-                      <th>SL</th>
-                      <th>TP1</th>
-                      <th>TP2</th>
-                      <th>TP3</th>
-                      <th>Hit price</th>
-                      <th>Lev</th>
-                      <th>Liq</th>
-                      <th>Grade</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredHistory.map((item) => (
-                      <tr key={item.id}>
-                        <td className="num">{formatTime(item.createdAt || item.timestamp)}</td>
-                        <td>{item.symbol}</td>
-                        <td>
-                          <span className={`dir ${item.direction}`}>{item.direction}</span>
-                        </td>
-                        <td>
-                          <span className={`status-badge status-${(item.status || "ACTIVE").toLowerCase()}`}>
-                            {statusLabel(item.status)}
-                          </span>
-                        </td>
-                        <td>
-                          {item.result ? (
-                            <span className={`status-badge ${item.result === "WIN" ? "status-tp3_hit" : "status-sl_hit"}`}>{item.result}</span>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        {session?.role === "owner" ? (
-                          <td>
-                            <button
-                              className="btn"
-                              type="button"
-                              onClick={() => {
-                                fetch(`/api/signals/${encodeURIComponent(item.id)}`, { method: "DELETE" })
-                                  .then(async (res) => {
-                                    const json = await readJson<{ error?: string }>(res);
-                                    if (!res.ok) throw new Error(json.error || "Could not delete signal");
-                                    await loadHistory();
-                                  })
-                                  .catch((err) => setError(err instanceof Error ? err.message : "Could not delete signal"));
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </td>
-                        ) : null}
-                        <td className="num">{item.closedAt ? formatTime(item.closedAt) : "—"}</td>
-                        <td className={`num ${(item.leveragedPnlPct ?? 0) >= 0 ? "up" : "down"}`}>
-                          {formatLeveragedPnl(item.leveragedPnlPct ?? (item.pnlPercent ?? 0) * (item.leverage ?? 20))}
-                        </td>
-                        <td className="num">{formatPrice(item.entry, item.priceScale)}</td>
-                        <td className="num">{formatPrice(item.sl, item.priceScale)}</td>
-                        <td className="num">{formatPrice(item.tp1, item.priceScale)}</td>
-                        <td className="num">{formatPrice(item.tp2, item.priceScale)}</td>
-                        <td className="num">{formatPrice(item.tp3, item.priceScale)}</td>
-                        <td className="num">{item.closePrice || item.hitPrice ? formatPrice(item.closePrice ?? item.hitPrice ?? 0, item.priceScale) : "—"}</td>
-                        <td className="num">{item.leverage ?? 20}x</td>
-                        <td className="num">
-                          {item.liquidationPrice ? formatPrice(item.liquidationPrice, item.priceScale) : "—"}
-                          {item.slBeyondLiquidation ? <div className="liq-warning">SL beyond LIQ</div> : null}
-                        </td>
-                        <td>{item.grade ?? "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="history-cards">
-                {filteredHistory.map((item) => (
-                  <div key={item.id} className="card" style={{ padding: 12 }}>
-                    <div className="card-head" style={{ padding: 0 }}>
-                      <strong>{item.symbol}</strong>
-                      <span className={`dir ${item.direction}`}>{item.direction}</span>
-                    </div>
-                    <div className="num" style={{ color: "var(--muted)", marginTop: 6, fontSize: 12 }}>
-                      {item.result ? (
-                        <span className={`status-badge ${item.result === "WIN" ? "status-tp3_hit" : "status-sl_hit"}`}>{item.result}</span>
-                      ) : null}{" "}
-                      {statusLabel(item.status)}
-                      {" · "}{item.timeframe} · {item.leverage ?? 20}x · Entry {formatPrice(item.entry, item.priceScale)} · SL{" "}
-                      {formatPrice(item.sl, item.priceScale)} · TP1 {formatPrice(item.tp1, item.priceScale)} · Liq{" "}
-                      {item.liquidationPrice ? formatPrice(item.liquidationPrice, item.priceScale) : "—"} · Lev PnL{" "}
-                      {formatLeveragedPnl(item.leveragedPnlPct ?? (item.pnlPercent ?? 0) * (item.leverage ?? 20))}
-                      {item.closedAt ? ` · Closed ${formatTime(item.closedAt)}` : ""}
-                      {item.closePrice ? ` · Close ${formatPrice(item.closePrice, item.priceScale)}` : ""}
-                      {item.slBeyondLiquidation ? " · SL beyond liquidation" : ""}
-                    </div>
-                    {session?.role === "owner" ? (
-                      <button
-                        className="btn"
-                        type="button"
-                        style={{ marginTop: 8 }}
-                        onClick={() => {
-                          fetch(`/api/signals/${encodeURIComponent(item.id)}`, { method: "DELETE" })
-                            .then(async (res) => {
-                              const json = await readJson<{ error?: string }>(res);
-                              if (!res.ok) throw new Error(json.error || "Could not delete signal");
-                              await loadHistory();
-                            })
-                            .catch((err) => setError(err instanceof Error ? err.message : "Could not delete signal"));
-                        }}
-                      >
-                        Delete
-                      </button>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {view === "backtest" && <BacktestPanel />}
-
-          {view === "calculator" && (
-            <>
-              <div className="toolbar">
-                <div>
-                  <h2>Position & Risk Calculator</h2>
-                  <p>Size the trade from account risk, leverage, entry, stop, and target.</p>
-                </div>
-              </div>
-              <div className="card" style={{ padding: 16 }}>
-                <div className="calc-grid">
-                  {(
-                    [
-                      ["balance", "Account balance"],
-                      ["risk", "Risk %"],
-                      ["leverage", "Leverage"],
-                      ["entry", "Entry"],
-                      ["sl", "Stop loss"],
-                      ["tp", "Take profit"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key}>
-                      <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 6 }}>{label}</div>
-                      <input
-                        className="num"
-                        value={calc[key]}
-                        onChange={(e) => setCalc((prev) => ({ ...prev, [key]: e.target.value }))}
-                      />
-                    </label>
-                  ))}
-                </div>
-                {selected ? (
-                  <div className="controls" style={{ marginTop: 12 }}>
+              <TradeHistoryTable
+                trades={filteredHistory.map((item) => {
+                  const createdAt = item.createdAt || item.timestamp;
+                  const durationMs = tradeDurationMs(createdAt, item.closedAt);
+                  const closed = Boolean(item.closedAt) || ["SL_HIT", "TP3_HIT", "TP_HIT", "CLOSED", "TIME_CLOSE", "CANCELLED"].includes(String(item.status));
+                  const finalResult =
+                    item.status === "SL_HIT"
+                      ? "LOSS"
+                      : item.status === "TP3_HIT" || item.status === "TP_HIT"
+                        ? "WIN"
+                        : item.result === "WIN" || item.result === "LOSS"
+                          ? item.result
+                          : ["CLOSED", "TIME_CLOSE", "CANCELLED"].includes(String(item.status))
+                            ? "CANCELLED"
+                            : null;
+                  return {
+                    ...item,
+                    createdAt,
+                    durationLabel: durationMs == null ? "—" : formatDuration(durationMs),
+                    feesPct: feeDragPct(item.leverage ?? 20, Number(feePct) || 0.1),
+                    realizedPnlPct: closed ? item.leveragedPnlPct ?? 0 : null,
+                    finalResult,
+                    exitPrice: item.exitPrice ?? item.closePrice ?? null,
+                  };
+                })}
+              />
+              {session?.role === "owner" ? (
+                <div className="controls" style={{ marginTop: 12 }}>
+                  {filteredHistory.map((item) => (
                     <button
+                      key={`delete-${item.id}`}
                       className="btn"
                       type="button"
-                      onClick={() =>
-                        setCalc((prev) => ({
-                          ...prev,
-                          entry: String(selected.entry),
-                          sl: String(selected.sl),
-                          tp: String(selected.tp2),
-                          leverage: String(selected.leverageMax),
-                        }))
-                      }
+                      onClick={() => {
+                        fetch(`/api/signals/${encodeURIComponent(item.id)}`, { method: "DELETE" })
+                          .then(async (res) => {
+                            const json = await readJson<{ error?: string }>(res);
+                            if (!res.ok) throw new Error(json.error || "Could not delete signal");
+                            await loadHistory();
+                          })
+                          .catch((err) => setError(err instanceof Error ? err.message : "Could not delete signal"));
+                      }}
                     >
-                      Load last signal
+                      Delete {item.symbol}
                     </button>
-                  </div>
-                ) : null}
-                <div className="calc-out">
-                  <div className="stat">
-                    <span>Position size</span>
-                    <strong className="num">{calcOut ? calcOut.qty.toFixed(6) : "—"}</strong>
-                  </div>
-                  <div className="stat">
-                    <span>Required margin</span>
-                    <strong className="num">{calcOut ? calcOut.margin.toFixed(2) : "—"}</strong>
-                  </div>
-                  <div className="stat">
-                    <span>Potential profit</span>
-                    <strong className="num up">{calcOut ? calcOut.profit.toFixed(2) : "—"}</strong>
-                  </div>
-                  <div className="stat">
-                    <span>Max loss</span>
-                    <strong className="num down">{calcOut ? calcOut.maxLoss.toFixed(2) : "—"}</strong>
-                  </div>
+                  ))}
                 </div>
-              </div>
+              ) : null}
             </>
           )}
+
+          {view === "performance" && <PerformanceView feePct={feePct} />}
+          {view === "alerts" && <AlertsView session={session} />}
+          {view === "backtest" && <BacktestPanel />}
+          {view === "calculator" && <RiskSuite session={session} selected={selected} />}
 
           <p className="disclaimer">
             <img className="footer-logo" src="/logo.png" alt="UMAIR_FX" width={22} height={22} />
@@ -1323,8 +1160,10 @@ export default function Terminal({
               ["analyst", "Market Analyst"],
               ["listings", "Listings"],
               ["history", "History"],
+              ["performance", "Performance"],
+              ["calculator", "Risk Suite"],
+              ["alerts", "Alerts"],
               ["backtest", "Backtest"],
-              ["calculator", "Calculator"],
             ] as const
           ).map(([id, label]) => (
             <button

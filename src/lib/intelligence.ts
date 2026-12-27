@@ -162,6 +162,30 @@ export async function loadDashboard(): Promise<{ dashboard: DashboardSnapshot; m
         stamp: inferredStamp(derivPack?.derivatives.lastUpdated || scannerPack.scanner.lastUpdated, "Inferred squeeze model"),
       })),
   ];
+  const { ingestMarketAlerts } = await import("./alerts");
+  await ingestMarketAlerts({
+    whales: (whalePack?.whales.alerts ?? []).slice(0, 8).map((alert) => ({
+      id: alert.id,
+      symbol: alert.symbol,
+      title: alert.title,
+      detail: alert.detail,
+    })),
+    highVolume: scannerPack.scanner.highVolume.slice(0, 5).map((row) => ({
+      symbol: row.symbol,
+      amount24: row.amount24,
+    })),
+    breakouts: scannerPack.scanner.suddenMoves.slice(0, 5).map((row) => ({
+      symbol: row.symbol,
+      change24h: row.change24h,
+      lastPrice: row.lastPrice,
+    })),
+    funding: (derivPack?.derivatives.rows ?? [])
+      .filter((row) => Math.abs(row.fundingRate) >= 0.0005)
+      .slice(0, 8)
+      .map((row) => ({ symbol: row.symbol, fundingRate: row.fundingRate })),
+  }).catch((error) => {
+    console.error("Market alert ingest failed", error);
+  });
   return {
     dashboard: {
       totalActiveSignals: summary?.active ?? open.length,
