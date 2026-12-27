@@ -9,10 +9,39 @@ import {
   TP_R_MULTIPLES,
   confluenceWeightTotal,
 } from "../config/trading";
-import { adx, atr, crossedDown, crossedUp, ema, lastFinite, macd, roc, rsi, sma } from "./indicators";
+import {
+  adx,
+  atr,
+  bollingerBands,
+  crossedDown,
+  crossedUp,
+  ema,
+  lastFinite,
+  macd,
+  roc,
+  rsi,
+  sma,
+  stochasticRsi,
+  supertrend,
+  supportResistance,
+  swingFibonacci,
+  volumeProfile,
+  vwap,
+} from "./indicators";
 import type { OrderBookSnapshot, WhaleFlow } from "./mexc";
-import type { Candle, ContractDetail, DataSource, Direction, Signal, SignalGrade, Ticker, Timeframe } from "./types";
-import { TIMEFRAME_SECONDS } from "./types";
+import type {
+  Candle,
+  ContractDetail,
+  DataSource,
+  Direction,
+  DisplaySignalStatus,
+  Signal,
+  SignalGrade,
+  Ticker,
+  Timeframe,
+  TrendDirection,
+} from "./types";
+import { EXPECTED_DURATION, TIMEFRAME_SECONDS } from "./types";
 
 export type FactorBreakdown = {
   momentum: number;
@@ -264,7 +293,9 @@ export function analyzeCandles(input: {
 
   const closes = closed.map((c) => c.close);
   const volumes = closed.map((c) => c.volume);
+  const ema9 = ema(closes, 9);
   const ema20 = ema(closes, 20);
+  const ema21 = ema(closes, 21);
   const ema50 = ema(closes, 50);
   const ema200 = ema(closes, 200);
   const rsi14 = rsi(closes, 14);
@@ -273,6 +304,13 @@ export function analyzeCandles(input: {
   const adx14 = adx(closed, 14);
   const roc10 = roc(closes, 10);
   const volSma = sma(volumes, 20);
+  const vwapValues = vwap(closed);
+  const bands = bollingerBands(closes, 20, 2);
+  const stoch = stochasticRsi(closes);
+  const st = supertrend(closed);
+  const fib = swingFibonacci(closed, 50);
+  const sr = supportResistance(closed, 40);
+  const profile = volumeProfile(closed.slice(-80), 24);
   const i = closed.length - 1;
   const price = input.ticker.lastPrice || closed[i].close;
   const needed = [ema20[i], ema50[i], ema200[i], rsi14[i], macdSet.line[i], macdSet.signal[i], macdSet.hist[i], atr14[i], adx14[i], roc10[i], price];
@@ -330,6 +368,37 @@ export function analyzeCandles(input: {
   if ((input.ticker.amount24 || 0) >= MIN_24H_VOLUME_USDT) tags.push("High Volume");
   if (Math.abs(input.ticker.riseFallRate || 0) >= 0.025) tags.push("Fast Mover");
 
+  const extraReasons = [...chosen.eval.reasons];
+  if (Number.isFinite(ema9[i]) && Number.isFinite(ema21[i])) {
+    extraReasons.push(`EMA 9/21 ${ema9[i] > ema21[i] ? "bullish stack" : "bearish stack"} (${ema9[i].toFixed(4)} / ${ema21[i].toFixed(4)})`);
+  }
+  if (Number.isFinite(vwapValues[i])) {
+    extraReasons.push(`VWAP ${vwapValues[i].toFixed(4)}; price is ${price >= vwapValues[i] ? "above" : "below"} session VWAP`);
+  }
+  if (Number.isFinite(bands.upper[i]) && Number.isFinite(bands.lower[i])) {
+    extraReasons.push(`Bollinger Bands ${bands.lower[i].toFixed(4)} – ${bands.upper[i].toFixed(4)}`);
+  }
+  if (Number.isFinite(stoch.k[i])) {
+    extraReasons.push(`Stochastic RSI K ${stoch.k[i].toFixed(1)}${Number.isFinite(stoch.d[i]) ? ` / D ${stoch.d[i].toFixed(1)}` : ""}`);
+  }
+  if (Number.isFinite(st.line[i])) {
+    extraReasons.push(`Supertrend ${st.direction[i] === 1 ? "bullish" : "bearish"} at ${st.line[i].toFixed(4)}`);
+  }
+  if (Number.isFinite(sr.support) && Number.isFinite(sr.resistance)) {
+    extraReasons.push(`Support ${sr.support.toFixed(4)} / resistance ${sr.resistance.toFixed(4)}`);
+  }
+  if (Number.isFinite(fib.fib618)) {
+    extraReasons.push(`Fibonacci 38.2% ${fib.fib382.toFixed(4)}, 50% ${fib.fib500.toFixed(4)}, 61.8% ${fib.fib618.toFixed(4)}`);
+  }
+  if (Number.isFinite(profile.poc)) {
+    extraReasons.push(`Volume profile POC ${profile.poc.toFixed(4)}`);
+  }
+
+  const atrPct = (atr14[i] / price) * 100;
+  const recLev = recommendedLeverage(atrPct, input.detail.maxLeverage || 1);
+  const trendDirection = trendFromEmas(price, ema9[i] || ema20[i], ema21[i] || ema50[i], ema50[i]);
+  const analysis = extraReasons.join(". ");
+
   return {
     id: `${input.symbol}-${input.timeframe}-${chosen.direction}-${closed[i].time}`,
     symbol: input.symbol,
@@ -356,19 +425,42 @@ export function analyzeCandles(input: {
     leverage: DEFAULT_LEVERAGE,
     leverageMin: 1,
     leverageMax: Math.max(1, input.detail.maxLeverage || 1),
-    reasons: chosen.eval.reasons,
+    reasons: extraReasons,
     tags: [...new Set(tags)],
     factorBreakdown: chosen.eval.factors,
+    recommendedLeverage: recLev,
+    expectedDuration: EXPECTED_DURATION[input.timeframe],
+    trendDirection,
+    analysis,
+    displayStatus: "ACTIVE",
     indicators: {
-      ema9: ema20[i],
-      ema21: ema50[i],
-      ema50: ema200[i],
+      ema9: Number.isFinite(ema9[i]) ? ema9[i] : ema20[i],
+      ema21: Number.isFinite(ema21[i]) ? ema21[i] : ema50[i],
+      ema50: ema50[i],
+      ema200: ema200[i],
       rsi14: rsi14[i],
       macd: macdSet.line[i],
       macdSignal: macdSet.signal[i],
       macdHist: macdSet.hist[i],
       atr14: atr14[i],
       volumeRatio,
+      adx14: adx14[i],
+      vwap: vwapValues[i],
+      bbUpper: bands.upper[i],
+      bbMiddle: bands.middle[i],
+      bbLower: bands.lower[i],
+      stochRsiK: stoch.k[i],
+      stochRsiD: stoch.d[i],
+      supertrend: st.line[i],
+      supertrendDir: st.direction[i],
+      fib236: fib.fib236,
+      fib382: fib.fib382,
+      fib500: fib.fib500,
+      fib618: fib.fib618,
+      fib786: fib.fib786,
+      support: sr.support,
+      resistance: sr.resistance,
+      volumePoc: profile.poc,
     },
     lastPrice: price,
     currentPrice: price,
@@ -383,8 +475,87 @@ export function analyzeCandles(input: {
   };
 }
 
+export function recommendedLeverage(atrPct: number, maxLeverage: number) {
+  const cap = Math.max(1, Math.floor(maxLeverage || 1));
+  if (atrPct >= 5) return Math.min(3, cap);
+  if (atrPct >= 3) return Math.min(5, cap);
+  if (atrPct >= 1.5) return Math.min(10, cap);
+  if (atrPct >= 0.8) return Math.min(15, cap);
+  return Math.min(DEFAULT_LEVERAGE, cap);
+}
+
+export function trendFromEmas(price: number, ema9: number, ema21: number, ema50: number): TrendDirection {
+  if (ema9 > ema21 && ema21 > ema50 && price > ema50) return "BULLISH";
+  if (ema9 < ema21 && ema21 < ema50 && price < ema50) return "BEARISH";
+  return "NEUTRAL";
+}
+
+export function displaySignalStatus(status: string | null | undefined): DisplaySignalStatus {
+  const value = String(status || "ACTIVE");
+  if (["TP1_HIT", "TP2_HIT", "TP3_HIT", "TP_HIT", "TP1 Hit", "TP2 Hit", "TP3 Hit", "TP Hit"].includes(value)) return "TP HIT";
+  if (value === "SL_HIT" || value === "SL Hit") return "SL HIT";
+  if (["CLOSED", "TIME_CLOSE", "CANCELLED", "Closed", "Time Close", "15m Time Close"].includes(value)) return "CANCELLED";
+  return "ACTIVE";
+}
+
 export function lastIndicatorSnapshot(candles: Candle[]) {
+  const closes = candles.map((c) => c.close);
+  const ema9 = ema(closes, 9);
+  const ema21 = ema(closes, 21);
+  const ema50 = ema(closes, 50);
+  const ema200 = ema(closes, 200);
+  const rsi14 = rsi(closes, 14);
+  const macdSet = macd(closes);
+  const atr14 = atr(candles, 14);
+  const adx14 = adx(candles, 14);
+  const vwapValues = vwap(candles);
+  const bands = bollingerBands(closes, 20, 2);
+  const stoch = stochasticRsi(closes);
+  const st = supertrend(candles);
+  const fib = swingFibonacci(candles, 50);
+  const sr = supportResistance(candles, 40);
+  const profile = volumeProfile(candles.slice(-80), 24);
   return {
-    close: lastFinite(candles.map((c) => c.close)),
+    close: lastFinite(closes),
+    ema9: lastFinite(ema9),
+    ema21: lastFinite(ema21),
+    ema50: lastFinite(ema50),
+    ema200: lastFinite(ema200),
+    rsi14: lastFinite(rsi14),
+    macd: lastFinite(macdSet.line),
+    macdSignal: lastFinite(macdSet.signal),
+    macdHist: lastFinite(macdSet.hist),
+    atr14: lastFinite(atr14),
+    adx14: lastFinite(adx14),
+    vwap: lastFinite(vwapValues),
+    bbUpper: lastFinite(bands.upper),
+    bbMiddle: lastFinite(bands.middle),
+    bbLower: lastFinite(bands.lower),
+    stochRsiK: lastFinite(stoch.k),
+    stochRsiD: lastFinite(stoch.d),
+    supertrend: lastFinite(st.line),
+    supertrendDir: st.direction[st.direction.length - 1] ?? 1,
+    fib236: fib.fib236,
+    fib382: fib.fib382,
+    fib500: fib.fib500,
+    fib618: fib.fib618,
+    fib786: fib.fib786,
+    support: sr.support,
+    resistance: sr.resistance,
+    volumePoc: profile.poc,
+    series: {
+      ema9,
+      ema21,
+      ema50,
+      ema200,
+      vwap: vwapValues,
+      bbUpper: bands.upper,
+      bbMiddle: bands.middle,
+      bbLower: bands.lower,
+      supertrend: st.line,
+      supertrendDir: st.direction,
+    },
+    fib,
+    supportResistance: sr,
   };
 }

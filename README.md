@@ -7,8 +7,10 @@ Live MEXC Futures scanner and technical signal terminal.
 - Detects active MEXC Futures contracts from the public REST API
 - Labels every payload as Live, Cached, or Fallback
 - Ranks a daily top 10 long/short signals with entry, TP1/TP2/TP3, SL, and R:R
-- Interactive candlestick charts with timeframe switching and price lines
+- Interactive candlestick charts with 1m–1d timeframes, overlays, and price lines
+- Live scanner, whale tracker, open-interest/funding board, market analyst, and overview dashboard
 - Listings search, signal history, and a position-size calculator
+- Exchange prints are labeled separately from inferred or estimated metrics
 
 ## Local development
 

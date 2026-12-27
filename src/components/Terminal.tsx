@@ -8,6 +8,8 @@ import BacktestPanel from "./BacktestPanel";
 import InstallAppButton from "./InstallAppButton";
 import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
+import { AnalystView, DashboardView, DerivativesView, ScannerView, WhaleView } from "./IntelligenceViews";
+import { useMexcSocket } from "@/hooks/useMexcSocket";
 import {
   formatChangePct,
   formatCompact,
@@ -19,10 +21,34 @@ import {
 import { statusLabel } from "@/lib/hits";
 import { formatLeveragedPnl } from "@/lib/leverage";
 import { downloadText, historyToCsv } from "@/lib/vault";
-import type { HistorySummary, Listing, MarketOverview, Signal, SourceMeta, Timeframe } from "@/lib/types";
+import type {
+  AnalystReport,
+  ChartTimeframe,
+  DashboardSnapshot,
+  DerivativesSnapshot,
+  HistorySummary,
+  Listing,
+  MarketOverview,
+  ScannerSnapshot,
+  Signal,
+  SourceMeta,
+  Timeframe,
+  WhaleSnapshot,
+} from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
-type View = "signals" | "charts" | "listings" | "history" | "backtest" | "calculator";
+type View =
+  | "dashboard"
+  | "signals"
+  | "scanner"
+  | "charts"
+  | "whales"
+  | "derivatives"
+  | "analyst"
+  | "listings"
+  | "history"
+  | "backtest"
+  | "calculator";
 type HistoryFilter = "all" | "active" | "tp" | "sl" | "LONG" | "SHORT";
 
 type HistorySignal = Signal & { status: string; createdAt: string };
@@ -70,8 +96,16 @@ export default function Terminal({
   initialError?: string | null;
   initialPending?: boolean;
 }) {
-  const [view, setView] = useState<View>("signals");
+  const [view, setView] = useState<View>("dashboard");
   const [tf, setTf] = useState<Timeframe>("1h");
+  const socket = useMexcSocket();
+  const [dashboard, setDashboard] = useState<DashboardSnapshot | null>(null);
+  const [scannerSnap, setScannerSnap] = useState<ScannerSnapshot | null>(null);
+  const [whales, setWhales] = useState<WhaleSnapshot | null>(null);
+  const [derivatives, setDerivatives] = useState<DerivativesSnapshot | null>(null);
+  const [analyst, setAnalyst] = useState<AnalystReport | null>(null);
+  const [chartSymbol, setChartSymbol] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [overview, setOverview] = useState<MarketOverview | null>(initialOverview);
   const [meta, setMeta] = useState<SourceMeta | null>(initialMeta);
   const [signals, setSignals] = useState<Signal[]>(initialSignals);
@@ -84,7 +118,7 @@ export default function Terminal({
   const [checkingHits, setCheckingHits] = useState(false);
   const [selected, setSelected] = useState<Signal | null>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
-  const [chartTf, setChartTf] = useState<Timeframe>("1h");
+  const [chartTf, setChartTf] = useState<ChartTimeframe>("1h");
   const signalsRef = useRef<Signal[]>(initialSignals);
   const overviewRef = useRef<MarketOverview | null>(initialOverview);
   const [loading, setLoading] = useState(initialPending || (!initialSignals.length && !initialError));
@@ -321,6 +355,29 @@ export default function Terminal({
     }
   }, [feePct]);
 
+  const loadIntel = useCallback(async () => {
+    const [dash, scan, whale, deriv, report] = await Promise.all([
+      fetch("/api/dashboard", { cache: "no-store" }).then((res) => readJson<{ dashboard?: DashboardSnapshot }>(res)),
+      fetch("/api/scanner", { cache: "no-store" }).then((res) => readJson<{ scanner?: ScannerSnapshot }>(res)),
+      fetch("/api/whales", { cache: "no-store" }).then((res) => readJson<{ whales?: WhaleSnapshot }>(res)),
+      fetch("/api/derivatives", { cache: "no-store" }).then((res) => readJson<{ derivatives?: DerivativesSnapshot }>(res)),
+      fetch("/api/analyst", { cache: "no-store" }).then((res) => readJson<{ analyst?: AnalystReport }>(res)),
+    ]);
+    if (dash.dashboard) setDashboard(dash.dashboard);
+    if (scan.scanner) setScannerSnap(scan.scanner);
+    if (whale.whales) setWhales(whale.whales);
+    if (deriv.derivatives) setDerivatives(deriv.derivatives);
+    if (report.analyst) setAnalyst(report.analyst);
+  }, []);
+
+  const openCoinChart = useCallback((symbol: string) => {
+    setChartSymbol(symbol);
+    setSelected(null);
+    setSelectedListing(null);
+    setChartTf("15m");
+    setView("charts");
+  }, []);
+
   const analyzePair = useCallback(
     async (symbol: string, timeframe: Timeframe) => {
       setScanning(true);
@@ -393,8 +450,11 @@ export default function Terminal({
         } catch (err) {
           if (!overviewRef.current) throw err;
         }
-        if (view === "signals") await loadSignals(false);
+        if (view === "signals" || view === "dashboard" || view === "analyst") await loadSignals(false);
         if (view === "history") await loadHistory();
+        if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
+          await loadIntel().catch(() => undefined);
+        }
         await checkLiveHits();
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
@@ -405,7 +465,7 @@ export default function Terminal({
     return () => {
       cancelled = true;
     };
-  }, [view, loadMarket, loadSignals, loadHistory, checkLiveHits]);
+  }, [view, loadMarket, loadSignals, loadHistory, checkLiveHits, loadIntel]);
 
   useEffect(() => {
     if (view !== "listings") return;
@@ -426,9 +486,12 @@ export default function Terminal({
           if (!autoRefreshInFlight.current) {
             autoRefreshInFlight.current = true;
             const jobs: Promise<unknown>[] = [loadMarket().catch(() => undefined), checkLiveHits(true).catch(() => undefined)];
-            if (view === "signals" || view === "charts") jobs.push(loadSignals(false, true).catch(() => undefined));
+            if (view === "signals" || view === "charts" || view === "dashboard") jobs.push(loadSignals(false, true).catch(() => undefined));
             if (view === "listings") jobs.push(loadListings().catch(() => undefined));
             if (view === "history") jobs.push(loadHistory().catch(() => undefined));
+            if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
+              jobs.push(loadIntel().catch(() => undefined));
+            }
             void Promise.allSettled(jobs).finally(() => {
               autoRefreshInFlight.current = false;
             });
@@ -439,7 +502,7 @@ export default function Terminal({
       });
     }, 1000);
     return () => clearInterval(tick);
-  }, [autoRefresh, view, loadMarket, loadSignals, loadListings, loadHistory, checkLiveHits]);
+  }, [autoRefresh, view, loadMarket, loadSignals, loadListings, loadHistory, checkLiveHits, loadIntel]);
 
   function toggleAutoRefresh() {
     const next = !autoRefresh;
@@ -507,6 +570,11 @@ export default function Terminal({
           <span className={`pill ${sourceClass}`}>
             <i className="dot" />
             {sourceLabel}
+          </span>
+          <span className={`pill ${socket.status === "live" ? "live" : socket.status === "fallback" ? "fallback" : "cached"}`}>
+            <i className="dot" />
+            WS {socket.status === "live" ? "Live" : socket.status === "fallback" ? "REST fallback" : socket.status}
+            {socket.lastUpdate ? ` · ${formatTime(socket.lastUpdate)}` : ""}
           </span>
           <button
             className={`pill auto-refresh ${autoRefresh ? "live" : ""}`}
@@ -595,6 +663,8 @@ export default function Terminal({
           </strong>
         </div>
       </section>
+      <details className="settings-fold">
+        <summary>Scanner, fee, and leverage settings</summary>
       <div className="fee-bar">
         <label>
           Fee %
@@ -700,13 +770,19 @@ export default function Terminal({
           <p className="backtest-note">Scanner settings are read-only unless the owner is signed in.</p>
         )}
       </section>
+      </details>
 
       <div className="workspace">
         <nav className="sidenav">
           {(
             [
+              ["dashboard", "Dashboard"],
               ["signals", "Daily 10 Signals"],
+              ["scanner", "Market Scanner"],
               ["charts", "Charts"],
+              ["whales", "Whale Tracker"],
+              ["derivatives", "OI & Funding"],
+              ["analyst", "Market Analyst"],
               ["listings", "Listings Explorer"],
               ["history", "Signal History"],
               ["backtest", "Backtest (90d)"],
@@ -722,6 +798,21 @@ export default function Terminal({
         <main className="main">
           <ErrorBoundary label="terminal">
           {error ? <div className="error-banner">{error}. Prices are never invented; retry when MEXC responds.</div> : null}
+
+          {view === "dashboard" && <DashboardView dashboard={dashboard} onOpen={openCoinChart} />}
+          {view === "scanner" && <ScannerView scanner={scannerSnap} onOpen={openCoinChart} />}
+          {view === "whales" && <WhaleView whales={whales} />}
+          {view === "derivatives" && <DerivativesView derivatives={derivatives} />}
+          {view === "analyst" && (
+            <AnalystView
+              analyst={analyst}
+              signalNotes={signals.map((signal) => ({
+                symbol: signal.symbol,
+                analysis: signal.analysis,
+                reasons: signal.reasons,
+              }))}
+            />
+          )}
 
           {view === "signals" && (
             <>
@@ -787,16 +878,18 @@ export default function Terminal({
                   </button>
                 ))}
               </div>
-              {signals[0] ? (
+              {selected || signals[0] || chartSymbol ? (
                 <div className="card" style={{ padding: 12 }}>
                   <ErrorBoundary label="full chart">
                     <CandlestickChart
-                      symbol={(selected ?? signals[0]).symbol}
+                      symbol={chartSymbol ?? (selected ?? signals[0]).symbol}
                       timeframe={chartTf}
                       onTimeframe={setChartTf}
-                      signal={selected ?? signals[0]}
+                      signal={chartSymbol && !selected ? null : (selected ?? signals[0] ?? null)}
                       initialCandles={
-                        chartTf === (selected ?? signals[0]).timeframe ? (selected ?? signals[0]).candles : undefined
+                        !chartSymbol && chartTf === (selected ?? signals[0])?.timeframe
+                          ? (selected ?? signals[0])?.candles
+                          : undefined
                       }
                       height={320}
                       interactive
@@ -804,7 +897,7 @@ export default function Terminal({
                   </ErrorBoundary>
                 </div>
               ) : (
-                <div className="empty">Charts appear after the daily signals load.</div>
+                <div className="empty">Open a coin from the scanner or wait for daily signals to load a chart.</div>
               )}
             </>
           )}
@@ -872,7 +965,7 @@ export default function Terminal({
                       timeframe={chartTf}
                       onTimeframe={(next) => {
                         setChartTf(next);
-                        analyzePair(selected.symbol, next);
+                        if (TIMEFRAMES.includes(next as Timeframe)) analyzePair(selected.symbol, next as Timeframe);
                       }}
                       signal={selected}
                       interactive
@@ -1221,20 +1314,56 @@ export default function Terminal({
         </main>
       </div>
 
+      {moreOpen ? (
+        <div className="more-sheet">
+          {(
+            [
+              ["whales", "Whale Tracker"],
+              ["derivatives", "OI & Funding"],
+              ["analyst", "Market Analyst"],
+              ["listings", "Listings"],
+              ["history", "History"],
+              ["backtest", "Backtest"],
+              ["calculator", "Calculator"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setView(id);
+                setMoreOpen(false);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <nav className="bottom-nav">
         {(
           [
+            ["dashboard", "Home"],
             ["signals", "Signals"],
+            ["scanner", "Scan"],
             ["charts", "Charts"],
-            ["listings", "Listings"],
-            ["history", "History"],
-            ["backtest", "Backtest"],
           ] as const
         ).map(([id, label]) => (
-          <button key={id} className={view === id ? "active" : ""} onClick={() => setView(id)} type="button">
+          <button
+            key={id}
+            className={view === id ? "active" : ""}
+            onClick={() => {
+              setView(id);
+              setMoreOpen(false);
+            }}
+            type="button"
+          >
             {label}
           </button>
         ))}
+        <button type="button" className={moreOpen ? "active" : ""} onClick={() => setMoreOpen((open) => !open)}>
+          More
+        </button>
         <button
           type="button"
           onClick={() => window.dispatchEvent(new Event(OPEN_SHARE_EVENT))}

@@ -1,13 +1,15 @@
 import { readCache, readDiskCache, withInflight, writeCache } from "./cache";
-import type { Candle, ContractDetail, DataSource, SourceMeta, Ticker, Timeframe } from "./types";
+import type { Candle, ChartTimeframe, ContractDetail, DataSource, SourceMeta, Ticker } from "./types";
 import { MEXC_INTERVAL, TIMEFRAME_SECONDS } from "./types";
 
 const BASES = ["https://api.mexc.com", "https://contract.mexc.com", "https://futures.mexc.com"];
 const DETAIL_TTL = 5 * 60_000;
 const TICKER_TTL = 8_000;
-const KLINE_TTL: Record<Timeframe, number> = {
+const KLINE_TTL: Record<ChartTimeframe, number> = {
+  "1m": 4_000,
   "5m": 8_000,
   "15m": 12_000,
+  "30m": 18_000,
   "1h": 25_000,
   "4h": 60_000,
   "1d": 120_000,
@@ -106,7 +108,10 @@ export async function getContractDetails() {
     if (!json?.data || !Array.isArray(json.data)) {
       throw new Error("MEXC contract detail returned no data");
     }
-    return json.data;
+    return json.data.map((detail) => ({
+      ...detail,
+      contractSize: Number(detail.contractSize ?? 1) || 1,
+    }));
   });
 }
 
@@ -116,7 +121,15 @@ export async function getTickers() {
     if (!json?.data || !Array.isArray(json.data)) {
       throw new Error("MEXC ticker returned no data");
     }
-    return json.data;
+    return json.data.map((ticker) => ({
+      ...ticker,
+      lastPrice: Number(ticker.lastPrice),
+      holdVol: Number(ticker.holdVol ?? 0),
+      fundingRate: Number(ticker.fundingRate ?? 0),
+      amount24: Number(ticker.amount24 ?? 0),
+      volume24: Number(ticker.volume24 ?? 0),
+      riseFallRate: Number(ticker.riseFallRate ?? 0),
+    }));
   });
 }
 
@@ -153,7 +166,7 @@ export async function getMinuteKlines(symbol: string, startSec: number, endSec =
   });
 }
 
-export async function getKlines(symbol: string, timeframe: Timeframe, bars = 300) {
+export async function getKlines(symbol: string, timeframe: ChartTimeframe, bars = 300) {
   const window = Math.max(80, Math.min(500, bars));
   const key = `kline:${symbol}:${timeframe}:${window}`;
   return loadCached(key, KLINE_TTL[timeframe], async () => {
@@ -185,7 +198,7 @@ export async function getKlines(symbol: string, timeframe: Timeframe, bars = 300
   });
 }
 
-export async function getKlinesRange(symbol: string, timeframe: Timeframe, startSec: number, endSec: number) {
+export async function getKlinesRange(symbol: string, timeframe: ChartTimeframe, startSec: number, endSec: number) {
   const step = TIMEFRAME_SECONDS[timeframe];
   const chunk = 500 * step;
   const byTime = new Map<number, Candle>();
@@ -263,7 +276,17 @@ function parseBookSide(raw: unknown): OrderBookLevel[] {
     .filter((level) => Number.isFinite(level.price) && level.price > 0 && Number.isFinite(level.volume) && level.volume > 0);
 }
 
-export async function getOrderBook(symbol: string, contractSize = 1): Promise<OrderBookSnapshot> {
+async function contractSizeFor(symbol: string, fallback = 1) {
+  try {
+    const details = await getContractDetails();
+    const size = Number(details.data.find((item) => item.symbol === symbol)?.contractSize ?? fallback);
+    return size > 0 ? size : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function getOrderBook(symbol: string, contractSize?: number): Promise<OrderBookSnapshot> {
   const key = `depth:${symbol}`;
   const loaded = await loadCached(key, 4_000, async () => {
     const json = await fetchWithRetry<MexcEnvelope<{ bids?: unknown; asks?: unknown; data?: { bids?: unknown; asks?: unknown } }>>(
@@ -285,7 +308,7 @@ export async function getOrderBook(symbol: string, contractSize = 1): Promise<Or
   if (!(mid > 0) || bestAsk < bestBid) {
     throw new Error(`MEXC depth returned an invalid spread for ${symbol}`);
   }
-  const size = contractSize > 0 ? contractSize : 1;
+  const size = (contractSize && contractSize > 0 ? contractSize : await contractSizeFor(symbol)) || 1;
   const depthUsdt =
     bids.slice(0, 10).reduce((sum, level) => sum + level.price * level.volume * size, 0) +
     asks.slice(0, 10).reduce((sum, level) => sum + level.price * level.volume * size, 0);
@@ -299,8 +322,9 @@ export async function getOrderBook(symbol: string, contractSize = 1): Promise<Or
   };
 }
 
-export async function getRecentDeals(symbol: string): Promise<DealPrint[]> {
-  const key = `deals:${symbol}`;
+export async function getRecentDeals(symbol: string, contractSize?: number): Promise<DealPrint[]> {
+  const size = (contractSize && contractSize > 0 ? contractSize : await contractSizeFor(symbol)) || 1;
+  const key = `deals:${symbol}:${size}`;
   const loaded = await loadCached(key, 4_000, async () => {
     const json = await fetchWithRetry<MexcEnvelope<Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }>>(
       `/api/v1/contract/deals/${encodeURIComponent(symbol)}`,
@@ -314,7 +338,7 @@ export async function getRecentDeals(symbol: string): Promise<DealPrint[]> {
         const sideRaw = row.T ?? row.side ?? row.S;
         const side: "buy" | "sell" = sideRaw === 1 || sideRaw === "1" || sideRaw === "buy" || sideRaw === "BUY" ? "buy" : "sell";
         const time = Number(row.t ?? row.time ?? 0);
-        return { price, volume, side, notional: price * volume, time };
+        return { price, volume, side, notional: price * volume * size, time };
       })
       .filter((deal) => Number.isFinite(deal.price) && deal.price > 0 && Number.isFinite(deal.volume) && deal.volume > 0);
   });

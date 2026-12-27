@@ -5,9 +5,11 @@ import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
 import { copySignalText, formatChangePct, formatCompact, formatPct, formatPrice, formatTime, tradeCloseLabel } from "@/lib/format";
 import { copyText, getShareUrl } from "@/lib/share";
+import { displaySignalStatus } from "@/lib/engine";
 import { statusLabel } from "@/lib/hits";
 import { formatLeveragedPnl } from "@/lib/leverage";
-import type { Signal, Timeframe } from "@/lib/types";
+import type { ChartTimeframe, Signal } from "@/lib/types";
+import { EXPECTED_DURATION } from "@/lib/types";
 
 function progressPct(signal: Signal, price: number) {
   const long = signal.direction === "LONG";
@@ -32,14 +34,18 @@ export default function SignalCard({
   onFullChart?: () => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const [tf, setTf] = useState<Timeframe>(signal.timeframe);
+  const [tf, setTf] = useState<ChartTimeframe>(signal.timeframe);
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
   const price = signal.currentPrice ?? signal.lastPrice;
   const pnl = signal.leveragedPnlPct ?? (signal.pnlPercent ?? 0) * (signal.leverage ?? 20);
   const status = statusLabel(signal.status);
+  const phaseStatus = signal.displayStatus ?? displaySignalStatus(signal.status);
   const marker = progressPct(signal, price);
   const leverage = signal.leverage ?? 20;
+  const recommended = signal.recommendedLeverage ?? leverage;
+  const duration = signal.expectedDuration ?? EXPECTED_DURATION[signal.timeframe];
+  const trend = signal.trendDirection ?? "NEUTRAL";
 
   function signalShareText() {
     return copySignalText({ ...signal, shareUrl: getShareUrl() });
@@ -98,7 +104,10 @@ export default function SignalCard({
             Score {signal.score ?? signal.confidence}/100
           </div>
           <div className="num" style={{ marginTop: 4, fontSize: 12 }}>
-            R:R {signal.riskReward || "1:1 / 1:2 / 1:3"}
+            R:R {signal.riskReward || "1:1 / 1:2 / 1:3"} · Confidence {signal.confidence}%
+          </div>
+          <div className="num" style={{ marginTop: 4, fontSize: 12 }}>
+            Rec. {recommended}x · {trend} · {duration}
           </div>
           <div className={`pnl-badge ${pnl >= 0 ? "up" : "down"}`}>
             {formatLeveragedPnl(pnl)} {status === "Open" ? "unrealized" : "leveraged PnL"}
@@ -106,6 +115,7 @@ export default function SignalCard({
         </div>
       </div>
       <div className="status-row">
+        <span className={`status-badge status-${phaseStatus === "TP HIT" ? "tp3_hit" : phaseStatus === "SL HIT" ? "sl_hit" : phaseStatus === "CANCELLED" ? "closed" : "active"}`}>{phaseStatus}</span>
         <span className={`status-badge status-${(signal.status || "ACTIVE").toLowerCase()}`}>{status}</span>
         <span className="hit-time">Opened: {formatTime(signal.createdAt || signal.timestamp)}</span>
         <span className="hit-time">{tradeCloseLabel(signal)}</span>
@@ -172,7 +182,19 @@ export default function SignalCard({
         </div>
         <div className="level">
           <span>Leverage</span>
-          <strong className="num">{leverage}x</strong>
+          <strong className="num">{leverage}x · rec {recommended}x</strong>
+        </div>
+        <div className="level">
+          <span>Generated</span>
+          <strong className="num">{formatTime(signal.createdAt || signal.timestamp)}</strong>
+        </div>
+        <div className="level">
+          <span>Expected duration</span>
+          <strong className="num">{duration}</strong>
+        </div>
+        <div className="level">
+          <span>Market trend</span>
+          <strong className={trend === "BULLISH" ? "up" : trend === "BEARISH" ? "down" : ""}>{trend}</strong>
         </div>
         <div className="level">
           <span>Liquidation</span>
@@ -181,11 +203,29 @@ export default function SignalCard({
       </div>
       <div className="confluence-box">
         <strong>Score {signal.score ?? signal.confidence}/100 · Grade {signal.grade ?? "—"} · Why This Signal</strong>
+        {signal.analysis ? <p className="analysis-copy">{signal.analysis}</p> : null}
         <ul className="reasons">
           {(signal.reasons || []).map((reason) => (
             <li key={reason}>{reason}</li>
           ))}
         </ul>
+        <div className="indicator-grid">
+          <span>RSI {signal.indicators.rsi14?.toFixed?.(1) ?? "—"}</span>
+          <span>MACD {signal.indicators.macd?.toFixed?.(4) ?? "—"}</span>
+          <span>EMA9 {signal.indicators.ema9?.toFixed?.(4) ?? "—"}</span>
+          <span>EMA21 {signal.indicators.ema21?.toFixed?.(4) ?? "—"}</span>
+          <span>EMA50 {signal.indicators.ema50?.toFixed?.(4) ?? "—"}</span>
+          <span>EMA200 {signal.indicators.ema200?.toFixed?.(4) ?? "—"}</span>
+          <span>VWAP {signal.indicators.vwap?.toFixed?.(4) ?? "—"}</span>
+          <span>ATR {signal.indicators.atr14?.toFixed?.(4) ?? "—"}</span>
+          <span>ADX {signal.indicators.adx14?.toFixed?.(1) ?? "—"}</span>
+          <span>Stoch RSI {signal.indicators.stochRsiK?.toFixed?.(1) ?? "—"}</span>
+          <span>Supertrend {signal.indicators.supertrend?.toFixed?.(4) ?? "—"}</span>
+          <span>BB {signal.indicators.bbLower?.toFixed?.(4) ?? "—"} / {signal.indicators.bbUpper?.toFixed?.(4) ?? "—"}</span>
+          <span>S/R {signal.indicators.support?.toFixed?.(4) ?? "—"} / {signal.indicators.resistance?.toFixed?.(4) ?? "—"}</span>
+          <span>Fib 61.8 {signal.indicators.fib618?.toFixed?.(4) ?? "—"}</span>
+          <span>VP POC {signal.indicators.volumePoc?.toFixed?.(4) ?? "—"}</span>
+        </div>
       </div>
       {open ? (
         <ErrorBoundary label={`chart ${signal.symbol}`} fallback={<div className="chart-fallback">Chart unavailable for {signal.symbol}. The signal levels above are still valid.</div>}>

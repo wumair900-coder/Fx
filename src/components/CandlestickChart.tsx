@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
+  LineSeries,
   LineStyle,
   createChart,
   type IChartApi,
@@ -13,16 +14,19 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { lastIndicatorSnapshot } from "@/lib/engine";
 import { formatTime, priceDigits, tradeCloseLabel } from "@/lib/format";
-import type { Candle, Signal, Timeframe } from "@/lib/types";
-import { TIMEFRAMES } from "@/lib/types";
+import type { Candle, ChartTimeframe, Signal } from "@/lib/types";
+import { CHART_TIMEFRAMES } from "@/lib/types";
 
 const EMPTY_CANDLES: Candle[] = [];
 
+type OverlayKey = "ema" | "vwap" | "bb" | "supertrend" | "sr" | "fib";
+
 type Props = {
   symbol: string;
-  timeframe: Timeframe;
-  onTimeframe: (tf: Timeframe) => void;
+  timeframe: ChartTimeframe;
+  onTimeframe: (tf: ChartTimeframe) => void;
   signal?: Pick<
     Signal,
     | "entry"
@@ -76,6 +80,14 @@ function chartPrecision(signal: Props["signal"], candles: Candle[]) {
   return priceDigits(sample, signal?.priceScale);
 }
 
+function linePoints(candles: Candle[], values: number[]) {
+  return candles
+    .map((candle, i) =>
+      Number.isFinite(values[i]) ? { time: candle.time as UTCTimestamp, value: values[i] } : null,
+    )
+    .filter((point): point is { time: UTCTimestamp; value: number } => Boolean(point));
+}
+
 export default function CandlestickChart({
   symbol,
   timeframe,
@@ -90,14 +102,25 @@ export default function CandlestickChart({
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const overlayRef = useRef<Record<string, ISeriesApi<"Line">>>({});
   const linesRef = useRef<IPriceLine[]>([]);
   const seededCandles = sanitizeCandles(initialCandles);
   const candlesRef = useRef<Candle[]>(seededCandles);
   const signalRef = useRef(signal);
+  const [chartCandles, setChartCandles] = useState<Candle[]>(seededCandles);
   const [status, setStatus] = useState(seededCandles.length ? `${seededCandles.length} candles` : "Loading chart…");
   const [source, setSource] = useState(seededCandles.length ? "Live MEXC" : "—");
   const [livePrice, setLivePrice] = useState(signal?.currentPrice ?? signal?.lastPrice ?? seededCandles.at(-1)?.close ?? 0);
   const [failed, setFailed] = useState(false);
+  const [overlays, setOverlays] = useState<Record<OverlayKey, boolean>>({
+    ema: true,
+    vwap: false,
+    bb: false,
+    supertrend: false,
+    sr: true,
+    fib: false,
+  });
+  const snapshot = useMemo(() => lastIndicatorSnapshot(chartCandles), [chartCandles]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -171,6 +194,26 @@ export default function CandlestickChart({
       chart.priceScale("volume").applyOptions({
         scaleMargins: { top: 0.82, bottom: 0 },
       });
+      const overlayColors: Record<string, string> = {
+        ema9: "#f0b90b",
+        ema21: "#3d8bfd",
+        ema50: "#c084fc",
+        ema200: "#f97316",
+        vwap: "#22d3ee",
+        bbUpper: "#94a3b8",
+        bbMiddle: "#64748b",
+        bbLower: "#94a3b8",
+        supertrend: "#0ecb81",
+      };
+      overlayRef.current = {};
+      for (const [key, color] of Object.entries(overlayColors)) {
+        overlayRef.current[key] = chart.addSeries(LineSeries, {
+          color,
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+      }
       chartRef.current = chart;
       candleRef.current = candles;
       volumeRef.current = volume;
@@ -185,6 +228,7 @@ export default function CandlestickChart({
         chartRef.current = null;
         candleRef.current = null;
         volumeRef.current = null;
+        overlayRef.current = {};
       };
     } catch {
       chartRef.current = null;
@@ -200,6 +244,7 @@ export default function CandlestickChart({
       const candles = sanitizeCandles(raw);
       if (!candleRef.current || !volumeRef.current || !candles.length) return false;
       candlesRef.current = candles;
+      setChartCandles(candles);
       candleRef.current.setData(
         candles.map((candle) => ({
           time: candle.time as UTCTimestamp,
@@ -216,6 +261,21 @@ export default function CandlestickChart({
           color: candle.close >= candle.open ? "rgba(14,203,129,0.35)" : "rgba(246,70,93,0.35)",
         })),
       );
+      const snap = lastIndicatorSnapshot(candles);
+      const series = overlayRef.current;
+      const setLine = (key: string, values: number[], visible: boolean) => {
+        series[key]?.applyOptions({ visible });
+        series[key]?.setData(visible ? linePoints(candles, values) : []);
+      };
+      setLine("ema9", snap.series.ema9, overlays.ema);
+      setLine("ema21", snap.series.ema21, overlays.ema);
+      setLine("ema50", snap.series.ema50, overlays.ema);
+      setLine("ema200", snap.series.ema200, overlays.ema);
+      setLine("vwap", snap.series.vwap, overlays.vwap);
+      setLine("bbUpper", snap.series.bbUpper, overlays.bb);
+      setLine("bbMiddle", snap.series.bbMiddle, overlays.bb);
+      setLine("bbLower", snap.series.bbLower, overlays.bb);
+      setLine("supertrend", snap.series.supertrend, overlays.supertrend);
       chartRef.current?.timeScale().fitContent();
       const last = candles[candles.length - 1];
       setLivePrice(signalRef.current?.currentPrice ?? signalRef.current?.lastPrice ?? last.close);
@@ -271,13 +331,14 @@ export default function CandlestickChart({
       clearTimeout(seed);
       clearInterval(timer);
     };
-  }, [symbol, timeframe]);
+  }, [symbol, timeframe, overlays]);
 
   useEffect(() => {
     const series = candleRef.current;
     if (!series) return;
     for (const line of linesRef.current) series.removePriceLine(line);
     linesRef.current = [];
+    const fib = snapshot.fib;
     const specs = [
       signal ? { price: signal.entry, color: "#f0b90b", title: "Entry" } : null,
       signal ? { price: signal.tp1, color: "#0ecb81", title: "TP1" } : null,
@@ -285,6 +346,15 @@ export default function CandlestickChart({
       signal ? { price: signal.tp3, color: "#7dffc3", title: "TP3" } : null,
       signal ? { price: signal.sl, color: "#f6465d", title: "SL" } : null,
       signal?.liquidationPrice ? { price: signal.liquidationPrice, color: "#ff7ad9", title: "LIQ" } : null,
+      overlays.sr && Number.isFinite(snapshot.supportResistance.support)
+        ? { price: snapshot.supportResistance.support, color: "#38bdf8", title: "S" }
+        : null,
+      overlays.sr && Number.isFinite(snapshot.supportResistance.resistance)
+        ? { price: snapshot.supportResistance.resistance, color: "#fb7185", title: "R" }
+        : null,
+      overlays.fib && Number.isFinite(fib.fib382) ? { price: fib.fib382, color: "#a78bfa", title: "Fib 38.2" } : null,
+      overlays.fib && Number.isFinite(fib.fib500) ? { price: fib.fib500, color: "#c4b5fd", title: "Fib 50" } : null,
+      overlays.fib && Number.isFinite(fib.fib618) ? { price: fib.fib618, color: "#ddd6fe", title: "Fib 61.8" } : null,
       (signal?.currentPrice ?? signal?.lastPrice ?? livePrice) > 0
         ? { price: signal?.currentPrice ?? signal?.lastPrice ?? livePrice, color: "#3d8bfd", title: "Live" }
         : null,
@@ -299,8 +369,7 @@ export default function CandlestickChart({
         title: spec.title,
       }),
     );
-  }, [signal, symbol, timeframe, livePrice, status]);
-
+  }, [signal, symbol, timeframe, livePrice, status, overlays, snapshot]);
 
   useEffect(() => {
     signalRef.current = signal;
@@ -310,7 +379,7 @@ export default function CandlestickChart({
     <div className={interactive ? "chart-interactive" : "chart-passive"}>
       <div className="chart-toolbar">
         <div className="tf">
-          {TIMEFRAMES.map((tf) => (
+          {CHART_TIMEFRAMES.map((tf) => (
             <button key={tf} className={tf === timeframe ? "active" : ""} onClick={() => onTimeframe(tf)} type="button">
               {tf}
             </button>
@@ -325,6 +394,27 @@ export default function CandlestickChart({
             Full Chart
           </button>
         ) : null}
+      </div>
+      <div className="overlay-toggles">
+        {(
+          [
+            ["ema", "EMA 9/21/50/200"],
+            ["vwap", "VWAP"],
+            ["bb", "Bollinger"],
+            ["supertrend", "Supertrend"],
+            ["sr", "S/R"],
+            ["fib", "Fibonacci"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            className={`pill ${overlays[key] ? "live" : ""}`}
+            type="button"
+            onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
+          >
+            {label}
+          </button>
+        ))}
       </div>
       {signal ? (
         <div className="chart-trade-times">

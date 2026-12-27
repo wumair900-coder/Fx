@@ -1,4 +1,4 @@
-import { attachChartCandles, scanDailySignals } from "@/lib/market";
+import { attachChartCandles, attachLiveMarket, scanDailySignals } from "@/lib/market";
 import { enrichDailySignals } from "@/lib/store";
 import { ensureTracker, runMonitorCycle } from "@/lib/tracker";
 import type { Signal, SourceMeta, Timeframe } from "@/lib/types";
@@ -57,6 +57,7 @@ export async function GET(request: Request) {
   }
 
   try {
+    signals = await attachLiveMarket(signals);
     signals = await attachChartCandles(signals);
   } catch (error) {
     console.error("Failed to attach live candles", error);
