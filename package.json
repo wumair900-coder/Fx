@@ -7,7 +7,7 @@
     "build": "UMAIR_FX_DISABLE_TRACKER=1 next build && node scripts/migrate.mjs",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx scripts/test-signal-tracking.ts && tsx scripts/test-auth.ts && tsx scripts/test-confluence.ts && tsx scripts/test-backtest.ts && tsx scripts/test-daily-hold.ts && tsx scripts/test-indicators.ts && tsx scripts/test-phase1.ts && tsx scripts/test-api-routes.ts"
+    "test": "tsx scripts/test-signal-tracking.ts && tsx scripts/test-auth.ts && tsx scripts/test-confluence.ts && tsx scripts/test-backtest.ts && tsx scripts/test-daily-hold.ts && tsx scripts/test-indicators.ts && tsx scripts/test-phase1.ts && tsx scripts/test-api-routes.ts && tsx scripts/test-phase2.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",

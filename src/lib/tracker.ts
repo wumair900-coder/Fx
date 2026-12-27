@@ -200,6 +200,15 @@ async function checkOne(
       symbol: row.symbol,
       leveragedPnlPct: event.leveragedPnlPct,
     }, event.at);
+    const { alertHit } = await import("./alerts");
+    await alertHit({
+      signalId: row.id,
+      symbol: row.symbol,
+      eventType: event.eventType,
+      hitPrice: event.hitPrice,
+    }).catch((error) => {
+      console.error("Hit alert failed", error);
+    });
     await writeTrackerLog({
       cycleId,
       signalId: row.id,
