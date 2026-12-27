@@ -11,9 +11,6 @@ import {
   isActiveUsdtPerpetual,
   summarizeWhaleFlow,
 } from "./mexc";
-import { enrichDailySignals } from "./store";
-import { readSetting, writeSetting } from "./settings";
-import { TIMEFRAME_SECONDS } from "./types";
 import type {
   ContractDetail,
   DataSource,
@@ -366,38 +363,4 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
   } catch (error) {
     throw error instanceof Error ? error : new Error("Daily scan failed");
   }
-}
-
-function timeframeForCadence(minutes: number): Timeframe {
-  if (minutes <= 5) return "5m";
-  if (minutes <= 15) return "15m";
-  if (minutes <= 60) return "1h";
-  if (minutes <= 240) return "4h";
-  return "1d";
-}
-
-async function scanClosedWindow(timeframe: Timeframe, windowKey: string) {
-  const settingKey = `scalp_scan_${timeframe}`;
-  const previous = await readSetting(settingKey);
-  if (previous === windowKey) return { timeframe, scanned: false, saved: 0 };
-  const result = await scanDailySignals(timeframe, true);
-  if (result.signals.length) await enrichDailySignals(result.signals);
-  await writeSetting(settingKey, windowKey);
-  return { timeframe, scanned: true, saved: result.signals.length, error: result.meta.error };
-}
-
-export async function runScalpingScanIfDue() {
-  const settings = await getAppSettings();
-  if (!settings.scalpingModeEnabled) return { scanned: false, reason: "scalping off" };
-  const now = Math.floor(Date.now() / 1000);
-  const cadenceTf = timeframeForCadence(settings.signalCadenceMinutes);
-  const cadenceStep = settings.signalCadenceMinutes * 60;
-  const cadenceWindow = String(Math.floor(now / cadenceStep) * cadenceStep - cadenceStep);
-  const scans = [await scanClosedWindow(cadenceTf, cadenceWindow)];
-  if (cadenceTf !== "5m") {
-    const fiveStep = TIMEFRAME_SECONDS["5m"];
-    const fiveWindow = String(Math.floor(now / fiveStep) * fiveStep - fiveStep);
-    scans.push(await scanClosedWindow("5m", fiveWindow));
-  }
-  return { scanned: scans.some((scan) => scan.scanned), scans };
 }

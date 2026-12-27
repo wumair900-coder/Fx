@@ -1,4 +1,4 @@
-import { DEFAULT_FEE_PCT, DEFAULT_MAX_HOLD_MINUTES, SCALP_TIME_CLOSE_REASON } from "../config/trading";
+import { DEFAULT_FEE_PCT } from "../config/trading";
 import { netLeveragedPnlPct, rawMovePct } from "./leverage";
 import type { Candle, Direction, SignalStatus, Timeframe } from "./types";
 
@@ -18,7 +18,7 @@ export type HitSnapshot = {
   slHitAt: string | null;
   closeReason: string | null;
   events: Array<{
-    eventType: "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "SL_HIT" | "TIME_CLOSE";
+    eventType: "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "SL_HIT";
     status: SignalStatus;
     hitPrice: number;
     pnlPercent: number;
@@ -35,7 +35,7 @@ export function canonicalStatus(status: string | null | undefined): SignalStatus
   if (value === "TP3 Hit" || value === "TP3_HIT" || value === "TP_HIT" || value === "TP Hit") return "TP3_HIT";
   if (value === "SL Hit" || value === "SL_HIT") return "SL_HIT";
   if (value === "Closed" || value === "CLOSED") return "CLOSED";
-  if (value === "TIME_CLOSE" || value === "CLOSED_15M" || value === "15m Time Close") return "TIME_CLOSE";
+  if (value === "TIME_CLOSE" || value === "CLOSED_15M" || value === "15m Time Close" || value === "Time Close") return "TIME_CLOSE";
   return "ACTIVE";
 }
 
@@ -46,7 +46,7 @@ export function statusLabel(status: string | null | undefined) {
   if (canonical === "TP2_HIT") return "TP2 Hit";
   if (canonical === "TP3_HIT" || canonical === "TP_HIT") return "TP Hit";
   if (canonical === "SL_HIT") return "SL Hit";
-  if (canonical === "TIME_CLOSE") return "15m Time Close";
+  if (canonical === "TIME_CLOSE") return "Time Close";
   return "Closed";
 }
 
@@ -65,6 +65,10 @@ export function pnlPercent(direction: Direction, entry: number, price: number) {
 
 function isoFromUnix(seconds: number) {
   return new Date(seconds * 1000).toISOString();
+}
+
+function isClosedStatus(status: SignalStatus) {
+  return status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE";
 }
 
 export function evaluateHits(input: {
@@ -87,9 +91,6 @@ export function evaluateHits(input: {
   candles: Array<Pick<Candle, "time" | "high" | "low" | "close">>;
   lastPrice: number;
   markPrice?: number | null;
-  scalpingModeEnabled?: boolean;
-  maxHoldMinutes?: number;
-  nowSec?: number;
 }): HitSnapshot {
   const direction = input.direction;
   const long = direction === "LONG";
@@ -139,7 +140,7 @@ export function evaluateHits(input: {
   };
 
   const consider = (high: number, low: number, at: string) => {
-    if (status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE") return;
+    if (isClosedStatus(status)) return;
     const slHit = long ? low <= input.sl : high >= input.sl;
     const tp1Hit = long ? high >= input.tp1 : low <= input.tp1;
     const tp2Hit = long ? high >= input.tp2 : low <= input.tp2;
@@ -153,47 +154,18 @@ export function evaluateHits(input: {
     if (tp3Hit) record("TP3_HIT", input.tp3, at);
   };
 
-  const scalping = Boolean(input.scalpingModeEnabled);
-  const holdMinutes = input.maxHoldMinutes ?? DEFAULT_MAX_HOLD_MINUTES;
-  const deadline = created + holdMinutes * 60;
-  const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000);
   const relevant = input.candles
     .filter((candle) => candle.time + candleSeconds > Math.min(created, since) && candle.time + candleSeconds > created)
-    .filter((candle) => !scalping || candle.time + candleSeconds <= deadline)
     .sort((a, b) => a.time - b.time);
   for (const candle of relevant) {
     consider(candle.high, candle.low, isoFromUnix(Math.max(candle.time, created)));
     if (status === "TP3_HIT" || status === "SL_HIT") break;
   }
 
-  const deadlinePassed = scalping && nowSec >= deadline;
-  if (status !== "TP3_HIT" && status !== "SL_HIT" && status !== "CLOSED" && status !== "TIME_CLOSE" && livePrices.length && !deadlinePassed) {
+  if (!isClosedStatus(status) && livePrices.length) {
     const high = Math.max(...livePrices);
     const low = Math.min(...livePrices);
     consider(high, low, new Date().toISOString());
-  }
-
-  let closeReason: string | null = null;
-  if (deadlinePassed && status !== "TP3_HIT" && status !== "SL_HIT" && status !== "CLOSED" && status !== "TIME_CLOSE") {
-    const deadlineCandle = [...input.candles]
-      .filter((candle) => candle.time + candleSeconds <= deadline && candle.time + candleSeconds > created)
-      .sort((a, b) => a.time - b.time)
-      .at(-1);
-    if (deadlineCandle && Number.isFinite(deadlineCandle.close) && deadlineCandle.close > 0) {
-      const at = isoFromUnix(deadline);
-      status = "TIME_CLOSE";
-      hitPrice = deadlineCandle.close;
-      closedAt = at;
-      closeReason = SCALP_TIME_CLOSE_REASON;
-      events.push({
-        eventType: "TIME_CLOSE",
-        status: "TIME_CLOSE",
-        hitPrice: deadlineCandle.close,
-        pnlPercent: pnlPercent(direction, input.entry, deadlineCandle.close),
-        leveragedPnlPct: netLeveragedPnlPct(direction, input.entry, deadlineCandle.close, leverage, feePct),
-        at,
-      });
-    }
   }
 
   const closed = status === "TP3_HIT" || status === "SL_HIT" || status === "TIME_CLOSE";
@@ -201,7 +173,7 @@ export function evaluateHits(input: {
   const priceForPnl = closed ? mark : currentPrice;
   return {
     status,
-    currentPrice: closed ? mark : currentPrice,
+    currentPrice,
     hitPrice,
     closePrice: closed ? mark : null,
     closedAt: closed ? closedAt ?? new Date().toISOString() : null,
@@ -211,7 +183,7 @@ export function evaluateHits(input: {
     tp2HitAt,
     tp3HitAt,
     slHitAt,
-    closeReason,
+    closeReason: null,
     events,
   };
 }

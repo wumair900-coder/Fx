@@ -209,10 +209,9 @@ assert(history.signals.some((signal) => signal.result === "WIN"), "history missi
 assert(history.signals.some((signal) => signal.result === "LOSS"), "history missing LOSS");
 
 const openedAt = new Date(Date.now() - 16 * 60_000);
-const deadlineSec = Math.floor(openedAt.getTime() / 1000) + 15 * 60;
-const scalp = fakeSignal({
-  id: "SCALP_USDT-15m-LONG-time",
-  symbol: "SCALP_USDT",
+const hold = fakeSignal({
+  id: "HOLD_USDT-15m-LONG-open",
+  symbol: "HOLD_USDT",
   timeframe: "15m",
   sl: 90,
   tp1: 110,
@@ -221,96 +220,108 @@ const scalp = fakeSignal({
   timestamp: openedAt.toISOString(),
   candleTime: Math.floor(openedAt.getTime() / 1000),
 });
-await persistSignals([scalp], "manual");
-const scalpCandles = [];
-for (let time = Math.floor(openedAt.getTime() / 1000) - 60; time <= deadlineSec + 120; time += 60) {
-  const atDeadline = time + 60 === deadlineSec || (time < deadlineSec && time + 60 > deadlineSec - 60 && time + 60 <= deadlineSec);
-  scalpCandles.push({
+await persistSignals([hold], "manual");
+const holdCandles = [];
+for (let time = Math.floor(openedAt.getTime() / 1000) - 60; time <= Math.floor(Date.now() / 1000); time += 60) {
+  holdCandles.push({
     time,
-    high: time > deadlineSec ? 113 : 100.6,
+    high: 100.6,
     low: 99.4,
-    close: time + 60 <= deadlineSec && time + 60 > deadlineSec - 60 ? 100.4 : 100.2,
+    close: 100.2,
   });
-  void atDeadline;
 }
 setPriceFeed({
   async getQuotes() {
-    return new Map([["SCALP_USDT", { lastPrice: 113, markPrice: 113 }]]);
+    return new Map([["HOLD_USDT", { lastPrice: 100.3, markPrice: 100.3 }]]);
   },
   async getCandles(symbol) {
-    return symbol === "SCALP_USDT" ? scalpCandles : [];
+    return symbol === "HOLD_USDT" ? holdCandles : [];
   },
 });
 await runMonitorCycle();
-const afterScalp = await sql<{
+const afterHold = await sql<{
   status: string;
   entry: number;
   tp1: number;
   sl: number;
   close_price: number | null;
-  exit_price: number | null;
   closed_at: string | Date | null;
-  close_reason: string | null;
-  created_at: string | Date;
-  leveraged_pnl: number | null;
-}>("select status, entry, tp1, sl, close_price, exit_price, closed_at, close_reason, created_at, leveraged_pnl from signals where id = $1", [scalp.id]);
-assert(afterScalp[0]?.status === "TIME_CLOSE", `expected TIME_CLOSE, got ${afterScalp[0]?.status}`);
-assert(Number(afterScalp[0]?.entry) === 100 && Number(afterScalp[0]?.tp1) === 110 && Number(afterScalp[0]?.sl) === 90, "time close mutated locked levels");
-assert(Number(afterScalp[0]?.close_price) === 100.4, `time close should use the 15m candle close 100.4, got ${afterScalp[0]?.close_price}`);
-assert(Number(afterScalp[0]?.exit_price) === 100.4, "exit_price was not saved");
-assert(afterScalp[0]?.closed_at, "time close did not save closed_at");
-assert(afterScalp[0]?.close_reason === "15m scalping time close", `unexpected close reason ${afterScalp[0]?.close_reason}`);
-const scalpHistory = await listHistory(0.1);
-const scalpSignal = scalpHistory.signals.find((signal) => signal.id === scalp.id);
-const expectedPnl = Number((0.4 * 20 - 0.1 * 20 * 2).toFixed(4));
-assert(scalpSignal?.leveragedPnlPct === expectedPnl, `expected fee-adjusted leveraged PnL ${expectedPnl}, got ${scalpSignal?.leveragedPnlPct}`);
-assert(scalpSignal?.result === "WIN", `positive time-close PnL should be WIN, got ${scalpSignal?.result}`);
-assert(scalpHistory.summary.closed >= 3, "time close was not included in closed counters");
-assert(scalpHistory.summary.winRate > 0.5, `time-close WIN was not included in win rate, got ${scalpHistory.summary.winRate}`);
+}>("select status, entry, tp1, sl, close_price, closed_at from signals where id = $1", [hold.id]);
+assert(afterHold[0]?.status === "ACTIVE" || afterHold[0]?.status === "OPEN", `signal older than 15m should stay open until TP/SL, got ${afterHold[0]?.status}`);
+assert(Number(afterHold[0]?.entry) === 100 && Number(afterHold[0]?.tp1) === 110 && Number(afterHold[0]?.sl) === 90, "open hold mutated locked levels");
+assert(afterHold[0]?.close_price == null, "open signal should not save a time-close price");
+assert(afterHold[0]?.closed_at == null, "open signal should not save closed_at after 15m");
 
-const lossOpened = new Date(Date.now() - 16 * 60_000);
-const lossDeadline = Math.floor(lossOpened.getTime() / 1000) + 15 * 60;
-const scalpLoss = fakeSignal({
-  id: "SCALPLOSS_USDT-15m-LONG-time",
-  symbol: "SCALPLOSS_USDT",
+const historicalWin = fakeSignal({
+  id: "HISTWIN_USDT-15m-LONG-time",
+  symbol: "HISTWIN_USDT",
   timeframe: "15m",
   sl: 90,
   tp1: 110,
   tp2: 111,
   tp3: 112,
-  timestamp: lossOpened.toISOString(),
-  candleTime: Math.floor(lossOpened.getTime() / 1000),
 });
-await persistSignals([scalpLoss], "manual");
-const lossCandles = [];
-for (let time = Math.floor(lossOpened.getTime() / 1000) - 60; time <= lossDeadline; time += 60) {
-  lossCandles.push({
-    time,
-    high: 100.2,
-    low: 99.4,
-    close: time + 60 <= lossDeadline && time + 60 > lossDeadline - 60 ? 99.6 : 99.8,
-  });
-}
-setPriceFeed({
-  async getQuotes() {
-    return new Map([["SCALPLOSS_USDT", { lastPrice: 99.6, markPrice: 99.6 }]]);
-  },
-  async getCandles(symbol) {
-    return symbol === "SCALPLOSS_USDT" ? lossCandles : [];
-  },
+await persistSignals([historicalWin], "manual");
+await sql(
+  `update signals
+   set status = 'TIME_CLOSE', close_reason = '15m scalping time close', close_price = 100.4, exit_price = 100.4,
+       closed_at = now(), pnl_percent = 0.4, leveraged_pnl = $2
+   where id = $1`,
+  [historicalWin.id, Number((0.4 * 20 - 0.1 * 20 * 2).toFixed(4))],
+);
+const historicalLoss = fakeSignal({
+  id: "HISTLOSS_USDT-15m-LONG-time",
+  symbol: "HISTLOSS_USDT",
+  timeframe: "15m",
+  sl: 90,
+  tp1: 110,
+  tp2: 111,
+  tp3: 112,
 });
-await runMonitorCycle();
-const lossHistory = await listHistory(0.1);
-const lossSignal = lossHistory.signals.find((signal) => signal.id === scalpLoss.id);
-assert(lossSignal?.status === "TIME_CLOSE", `losing scalp should time-close, got ${lossSignal?.status}`);
-assert(lossSignal?.result === "LOSS", `non-positive time-close PnL should be LOSS, got ${lossSignal?.result}`);
-assert((lossSignal?.leveragedPnlPct ?? 0) < 0, "losing time close should have negative leveraged PnL");
+await persistSignals([historicalLoss], "manual");
+await sql(
+  `update signals
+   set status = 'TIME_CLOSE', close_reason = '15m scalping time close', close_price = 99.6, exit_price = 99.6,
+       closed_at = now(), pnl_percent = -0.4, leveraged_pnl = $2
+   where id = $1`,
+  [historicalLoss.id, Number((-0.4 * 20 - 0.1 * 20 * 2).toFixed(4))],
+);
+const afterHistorical = await sql<{ id: string; status: string; close_reason: string | null }>(
+  "select id, status, close_reason from signals where id in ($1, $2)",
+  [historicalWin.id, historicalLoss.id],
+);
+assert(afterHistorical.every((row) => row.status === "TIME_CLOSE"), "historical TIME_CLOSE rows were reopened or rewritten");
+assert(afterHistorical.every((row) => row.close_reason === "15m scalping time close"), "historical close_reason was lost");
+const timeCloseHistory = await listHistory(0.1);
+const winClose = timeCloseHistory.signals.find((signal) => signal.id === historicalWin.id);
+const lossClose = timeCloseHistory.signals.find((signal) => signal.id === historicalLoss.id);
+assert(winClose?.status === "TIME_CLOSE", `historical TIME_CLOSE missing from history, got ${winClose?.status}`);
+assert(winClose?.closeReason === "15m scalping time close", "history dropped historical close_reason");
+assert(winClose?.result === "WIN", `positive historical time-close PnL should be WIN, got ${winClose?.result}`);
+assert(lossClose?.result === "LOSS", `non-positive historical time-close PnL should be LOSS, got ${lossClose?.result}`);
+assert(timeCloseHistory.summary.closed >= 4, "historical TIME_CLOSE rows were not included in closed counters");
+assert(timeCloseHistory.summary.active >= 1, "open hold signal disappeared from active counters");
 
 const { getAppSettings, updateAppSettings } = await import("../src/lib/settings.ts");
+await sql(
+  `insert into app_settings (key, value, updated_at) values
+     ('scalping_mode_enabled', 'true', now()),
+     ('max_hold_minutes', '15', now()),
+     ('signal_cadence_minutes', '15', now()),
+     ('scalp_scan_15m', '1', now())
+   on conflict (key) do update set value = excluded.value, updated_at = now()`,
+);
 const defaults = await getAppSettings();
-assert(defaults.scalpingModeEnabled === true && defaults.maxHoldMinutes === 15 && defaults.signalCadenceMinutes === 15, "scalping defaults missing");
-const savedScalp = await updateAppSettings({ scalpingModeEnabled: true, maxHoldMinutes: 15, signalCadenceMinutes: 15 });
-assert(savedScalp.maxHoldMinutes === 15 && savedScalp.signalCadenceMinutes === 15, "scalping settings were not persisted");
+assert(!("scalpingModeEnabled" in defaults) && !("maxHoldMinutes" in defaults) && !("signalCadenceMinutes" in defaults), "legacy scalping keys leaked into live settings");
+assert(defaults.defaultLeverage === 20, "legacy scalping settings broke default leverage");
+const saved = await updateAppSettings({
+  defaultLeverage: 20,
+  defaultFeePct: 0.1,
+  scalpingModeEnabled: true,
+  maxHoldMinutes: 15,
+  signalCadenceMinutes: 15,
+});
+assert(saved.defaultLeverage === 20 && saved.defaultFeePct === 0.1, "saving settings failed when legacy scalping keys were present");
 
 console.log("test-signal-tracking: ok");
 console.log(

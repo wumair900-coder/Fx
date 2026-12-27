@@ -19,12 +19,6 @@ export const MIN_24H_VOLUME_USDT = envNumber("MIN_24H_VOLUME_USDT", 5_000_000);
 export const MAX_SPREAD_PCT = envNumber("MAX_SPREAD_PCT", 0.25);
 export const MIN_ORDERBOOK_DEPTH_USDT = envNumber("MIN_ORDERBOOK_DEPTH_USDT", 25_000);
 export const MIN_CONFLUENCE_SCORE = 75;
-export const DEFAULT_SCALPING_MODE = true;
-export const DEFAULT_MAX_HOLD_MINUTES = 15;
-export const MIN_HOLD_MINUTES = 5;
-export const MAX_HOLD_MINUTES = 240;
-export const DEFAULT_SIGNAL_CADENCE_MINUTES = 15;
-export const SCALP_TIME_CLOSE_REASON = "15m scalping time close";
 export const SL_ATR_MULTIPLIER = 1.5;
 export const TP_R_MULTIPLES = [1, 2, 3] as const;
 
