@@ -117,7 +117,7 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
       : Number(row.exit_price);
   const priceForPnl = closePrice ?? current;
   const fee = resolveFeePct(feePct);
-  const closed = status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE";
+  const closed = status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE" || status === "CANCELLED";
   const closedAt = iso(row.closed_at) || iso(row.sl_hit_at) || iso(row.tp3_hit_at) || (closed ? iso(row.updated_at) : null);
   const leveraged = netLeveragedPnlPct(row.direction, entry, priceForPnl, leverage, fee);
   const result =
@@ -129,7 +129,9 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
           ? leveraged > 0
             ? "WIN"
             : "LOSS"
-          : null;
+          : status === "CANCELLED"
+            ? null
+            : null;
   return {
     id: row.id,
     symbol: row.symbol,

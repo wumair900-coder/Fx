@@ -36,6 +36,7 @@ export function canonicalStatus(status: string | null | undefined): SignalStatus
   if (value === "SL Hit" || value === "SL_HIT") return "SL_HIT";
   if (value === "Closed" || value === "CLOSED") return "CLOSED";
   if (value === "TIME_CLOSE" || value === "CLOSED_15M" || value === "15m Time Close" || value === "Time Close") return "TIME_CLOSE";
+  if (value === "CANCELLED" || value === "Cancelled") return "CANCELLED";
   return "ACTIVE";
 }
 
@@ -47,6 +48,7 @@ export function statusLabel(status: string | null | undefined) {
   if (canonical === "TP3_HIT" || canonical === "TP_HIT") return "TP Hit";
   if (canonical === "SL_HIT") return "SL Hit";
   if (canonical === "TIME_CLOSE") return "Time Close";
+  if (canonical === "CANCELLED") return "Cancelled";
   return "Closed";
 }
 
@@ -68,7 +70,7 @@ function isoFromUnix(seconds: number) {
 }
 
 function isClosedStatus(status: SignalStatus) {
-  return status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE";
+  return status === "TP3_HIT" || status === "SL_HIT" || status === "CLOSED" || status === "TIME_CLOSE" || status === "CANCELLED";
 }
 
 export function evaluateHits(input: {

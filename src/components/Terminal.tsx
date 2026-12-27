@@ -9,6 +9,11 @@ import InstallAppButton from "./InstallAppButton";
 import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
 import { AnalystView, DashboardView, DerivativesView, ScannerView, WhaleView } from "./IntelligenceViews";
+import AdminPanel from "./AdminPanel";
+import AnnouncementBanner from "./AnnouncementBanner";
+import CommunityChat from "./CommunityChat";
+import MembershipPanel from "./MembershipPanel";
+import StoriesPanel from "./StoriesPanel";
 import { useMexcSocket } from "@/hooks/useMexcSocket";
 import {
   formatChangePct,
@@ -48,7 +53,11 @@ type View =
   | "listings"
   | "history"
   | "backtest"
-  | "calculator";
+  | "calculator"
+  | "stories"
+  | "chat"
+  | "membership"
+  | "admin";
 type HistoryFilter = "all" | "active" | "tp" | "sl" | "LONG" | "SHORT";
 
 type HistorySignal = Signal & { status: string; createdAt: string };
@@ -787,6 +796,10 @@ export default function Terminal({
               ["history", "Signal History"],
               ["backtest", "Backtest (90d)"],
               ["calculator", "Risk Calculator"],
+              ["stories", "Stories"],
+              ["chat", "Community Chat"],
+              ["membership", "Membership"],
+              ["admin", "Admin Panel"],
             ] as const
           ).map(([id, label]) => (
             <button key={id} className={`nav-btn ${view === id ? "active" : ""}`} onClick={() => setView(id)} type="button">
@@ -798,6 +811,11 @@ export default function Terminal({
         <main className="main">
           <ErrorBoundary label="terminal">
           {error ? <div className="error-banner">{error}. Prices are never invented; retry when MEXC responds.</div> : null}
+          <AnnouncementBanner />
+          {view === "stories" && <StoriesPanel session={session} />}
+          {view === "chat" && <CommunityChat session={session} />}
+          {view === "membership" && <MembershipPanel session={session} />}
+          {view === "admin" && <AdminPanel session={session} />}
 
           {view === "dashboard" && <DashboardView dashboard={dashboard} onOpen={openCoinChart} />}
           {view === "scanner" && <ScannerView scanner={scannerSnap} onOpen={openCoinChart} />}
@@ -1325,6 +1343,10 @@ export default function Terminal({
               ["history", "History"],
               ["backtest", "Backtest"],
               ["calculator", "Calculator"],
+              ["stories", "Stories"],
+              ["chat", "Chat"],
+              ["membership", "Membership"],
+              ["admin", "Admin"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -1361,7 +1383,11 @@ export default function Terminal({
             {label}
           </button>
         ))}
-        <button type="button" className={moreOpen ? "active" : ""} onClick={() => setMoreOpen((open) => !open)}>
+        <button
+          type="button"
+          className={moreOpen || ["whales", "derivatives", "analyst", "listings", "history", "backtest", "calculator", "stories", "chat", "membership", "admin"].includes(view) ? "active" : ""}
+          onClick={() => setMoreOpen((open) => !open)}
+        >
           More
         </button>
         <button

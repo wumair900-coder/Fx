@@ -11,6 +11,7 @@ Live MEXC Futures scanner and technical signal terminal.
 - Live scanner, whale tracker, open-interest/funding board, market analyst, and overview dashboard
 - Listings search, signal history, and a position-size calculator
 - Exchange prints are labeled separately from inferred or estimated metrics
+- 24-hour community stories, live chat rooms, Free/Premium/VIP membership, and an owner/admin panel
 
 ## Local development
 
