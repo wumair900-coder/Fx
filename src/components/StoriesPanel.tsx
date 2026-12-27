@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SessionUser } from "./AuthControls";
 import type { StoryGroup, StoryItem, StoryReply } from "@/lib/community-types";
+import { formatKsaDateTime } from "@/lib/ksaTime";
 
 async function readJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
@@ -71,7 +72,7 @@ export default function StoriesPanel({ session }: { session: SessionUser | null 
     };
   }, [current]);
 
-  const hoursLeft = current ? `Expires ${new Date(current.expiresAt).toLocaleString()}` : "";
+  const hoursLeft = current ? `Expires ${formatKsaDateTime(current.expiresAt)}` : "";
 
   async function postText() {
     setBusy(true);

@@ -636,6 +636,7 @@ export default function Terminal({
         <span className="up">WIN <strong className="num">{summary?.tpHits ?? 0}</strong></span>
         <span className="down">LOSS <strong className="num">{summary?.slHits ?? 0}</strong></span>
         <span>WR <strong className="num">{summary ? `${(summary.winRate * 100).toFixed(0)}%` : "—"}</strong></span>
+        <span>KSA (UTC+3)</span>
       </section>
 
       <section className="overview desktop-stats">
@@ -668,7 +669,7 @@ export default function Terminal({
           </strong>
         </div>
         <div className="stat">
-          <span>Last updated</span>
+          <span>Last updated · KSA</span>
           <strong className="num" style={{ fontSize: 12 }}>
             {overview ? formatTime(overview.lastUpdated) : "—"}
           </strong>

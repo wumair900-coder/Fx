@@ -1,3 +1,5 @@
+import { formatKsaDateTime } from "./ksaTime";
+
 function dynamicPriceDigits(value: number): number {
   const abs = Math.abs(value);
   if (!Number.isFinite(abs) || abs === 0) return 4;
@@ -60,18 +62,7 @@ export function formatCompact(value: number): string {
 }
 
 export function formatTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return `${d.toLocaleString("en-GB", {
-    hour12: false,
-    timeZone: "UTC",
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  })} UTC`;
+  return formatKsaDateTime(iso);
 }
 
 export function tradeCloseLabel(signal: {

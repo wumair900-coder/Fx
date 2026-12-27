@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SessionUser } from "./AuthControls";
 import type { Announcement, ChatReport, StoryItem } from "@/lib/community-types";
+import { formatKsaDateTime } from "@/lib/ksaTime";
 
 type AdminUser = {
   id: string;
@@ -208,7 +209,7 @@ export default function AdminPanel({ session }: { session: SessionUser | null })
                 {signal.symbol} {signal.direction} {signal.timeframe}
               </strong>
               <p className="muted">
-                {signal.status} · entry {signal.entry} · {signal.createdAt ? new Date(signal.createdAt).toLocaleString() : ""}
+                {signal.status} · entry {signal.entry} · {signal.createdAt ? formatKsaDateTime(signal.createdAt) : ""}
               </p>
             </div>
             {signal.status !== "CANCELLED" ? (

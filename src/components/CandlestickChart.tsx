@@ -16,6 +16,7 @@ import {
 } from "lightweight-charts";
 import { lastIndicatorSnapshot } from "@/lib/engine";
 import { formatTime, priceDigits, tradeCloseLabel } from "@/lib/format";
+import { formatKsaChartTick, formatKsaChartTime, type KsaChartTime } from "@/lib/ksaTime";
 import type { Candle, ChartTimeframe, Signal } from "@/lib/types";
 import { CHART_TIMEFRAMES } from "@/lib/types";
 
@@ -177,7 +178,16 @@ export default function CandlestickChart({
         },
         crosshair: { mode: interactive ? CrosshairMode.Normal : CrosshairMode.Magnet },
         rightPriceScale: { borderColor: "#2a313c" },
-        timeScale: { borderColor: "#2a313c", timeVisible: true, secondsVisible: false },
+        localization: {
+          locale: "en-GB",
+          timeFormatter: (time: KsaChartTime) => formatKsaChartTime(time),
+        },
+        timeScale: {
+          borderColor: "#2a313c",
+          timeVisible: true,
+          secondsVisible: false,
+          tickMarkFormatter: (time: KsaChartTime, tickMarkType: number) => formatKsaChartTick(time, tickMarkType),
+        },
         handleScroll: interactive
           ? true
           : { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
@@ -480,6 +490,7 @@ export default function CandlestickChart({
           <i className="live-dot" />
           LIVE · {symbol} · {status} · {source}
         </span>
+        <span className="chart-tz">KSA (UTC+3)</span>
         <button className="btn" type="button" onClick={() => setOverlaysOpen((open) => !open)}>
           Overlays / Indicators
         </button>
