@@ -155,6 +155,15 @@ export default function Terminal({
           throw new Error(json.error || "Signal scan failed");
         }
         if (!nextSignals.length) {
+          const held = signalsRef.current.filter((signal) =>
+            ["ACTIVE", "OPEN", "TP1_HIT", "TP2_HIT", undefined].includes(signal.status as "ACTIVE" | "OPEN" | "TP1_HIT" | "TP2_HIT" | undefined),
+          );
+          if (held.length) {
+            signalsRef.current = held;
+            setSignals(held);
+            if (!silent) setError(json.error || null);
+            return;
+          }
           signalsRef.current = [];
           setSignals([]);
           if (!silent) setError(null);

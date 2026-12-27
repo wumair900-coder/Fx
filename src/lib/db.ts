@@ -84,6 +84,10 @@ alter table signals add column if not exists tags jsonb;
 alter table signals add column if not exists risk_reward text;
 alter table signals add column if not exists factor_breakdown jsonb;
 alter table signals add column if not exists close_reason text;
+drop index if exists signals_open_day_uidx;
+create unique index if not exists signals_symbol_tf_candle_uidx
+  on signals (symbol, timeframe, candle_time)
+  where candle_time is not null;
 create table if not exists users (
   id text primary key,
   email text not null unique,

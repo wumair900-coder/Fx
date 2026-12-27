@@ -1,54 +1,73 @@
 import { attachChartCandles, scanDailySignals } from "@/lib/market";
 import { enrichDailySignals } from "@/lib/store";
 import { ensureTracker, runMonitorCycle } from "@/lib/tracker";
-import type { Timeframe } from "@/lib/types";
+import type { Signal, SourceMeta, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
 
 export const maxDuration = 60;
 
+function fallbackMeta(error: string | null): SourceMeta {
+  return {
+    source: "fallback",
+    live: false,
+    stale: true,
+    error,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const tfParam = url.searchParams.get("tf") || "1h";
+  const timeframe: Timeframe = TIMEFRAMES.includes(tfParam as Timeframe) ? (tfParam as Timeframe) : "1h";
+  const force = url.searchParams.get("refresh") === "1";
+
+  let scanned: Signal[] = [];
+  let scanMeta: SourceMeta | null = null;
+  let overview: unknown;
+  let scannedCount = 0;
+  let scanError: string | null = null;
+
   try {
-    const url = new URL(request.url);
-    const tfParam = url.searchParams.get("tf") || "1h";
-    const timeframe: Timeframe = TIMEFRAMES.includes(tfParam as Timeframe) ? (tfParam as Timeframe) : "1h";
-    const force = url.searchParams.get("refresh") === "1";
     const result = await scanDailySignals(timeframe, force);
-    if (!result.signals.length) {
-      return Response.json({
-        ...result,
-        signals: [],
-        message: "No pair scored 75 or higher on this scan",
-      });
-    }
-    ensureTracker();
-    let signals = result.signals;
-    try {
-      signals = await enrichDailySignals(result.signals);
-      await runMonitorCycle();
-      signals = await enrichDailySignals(result.signals);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to persist or monitor daily signals";
-      console.error("Failed to persist or monitor daily signals", error);
-      return Response.json({ error: message, signals: [] }, { status: 503 });
-    }
-    try {
-      signals = await attachChartCandles(signals);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to attach live candles";
-      console.error(message, error);
-      return Response.json({ error: message, signals }, { status: 503 });
-    }
-    return Response.json({ ...result, signals });
+    scanned = result.signals;
+    scanMeta = result.meta;
+    overview = result.overview;
+    scannedCount = result.scanned;
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Daily scan failed";
-    return Response.json(
-      {
-        error: message,
-        signals: [],
-        scanned: 0,
-        meta: { source: "fallback", live: false, stale: true, error: message, fetchedAt: new Date().toISOString() },
-      },
-      { status: 503 },
-    );
+    scanError = error instanceof Error ? error.message : "Daily scan failed";
+    console.error("Daily scan failed", error);
   }
+
+  ensureTracker();
+  let signals: Signal[] = [];
+  try {
+    signals = await enrichDailySignals(scanned, timeframe);
+    await runMonitorCycle();
+    signals = await enrichDailySignals([], timeframe);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to persist or monitor daily signals";
+    console.error("Failed to persist or monitor daily signals", error);
+    try {
+      signals = await enrichDailySignals([], timeframe);
+    } catch (holdError) {
+      console.error("Failed to load saved open signals", holdError);
+    }
+    scanError = scanError || message;
+  }
+
+  try {
+    signals = await attachChartCandles(signals);
+  } catch (error) {
+    console.error("Failed to attach live candles", error);
+  }
+
+  return Response.json({
+    signals,
+    overview,
+    scanned: scannedCount,
+    meta: scanMeta ?? fallbackMeta(scanError),
+    ...(signals.length ? {} : { message: "No pair scored 75 or higher on this scan" }),
+    ...(scanError && !signals.length ? { error: scanError } : {}),
+  });
 }

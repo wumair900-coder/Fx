@@ -140,6 +140,8 @@ async function main() {
   assert(Math.abs(signal.tp3 - (signal.entry + 3 * r)) < 0.02, "TP3 is not 3R");
   assert(signal.reasons.length >= 7, "reasons should explain the confluence factors");
   assert(signal.riskReward === "1:1 / 1:2 / 1:3", "risk/reward label missing");
+  assert(signal.candleTime != null && signal.id === `TEST_USDT-1h-LONG-${signal.candleTime}`, `signal id should include candle time, got ${signal.id}`);
+  assert(!/-\d{4}-\d{2}-\d{2}$/.test(signal.id), "signal id should not be date-only");
 
   process.env.DATABASE_URL = "";
   process.env.UMAIR_FX_DISABLE_TRACKER = "1";
