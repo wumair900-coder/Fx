@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import OutcomeBadge from "./OutcomeBadge";
 import { formatPrice, formatTime } from "@/lib/format";
 import { formatLeveragedPnl } from "@/lib/leverage";
-import { resolveSignalOutcome } from "@/lib/signalOutcome";
 
 type BucketStats = {
   key: string;
@@ -291,7 +290,6 @@ export function TradeHistoryTable({
       <div className="history-cards">
         {trades.map((item) => {
           const pnl = item.realizedPnlPct ?? item.leveragedPnlPct ?? 0;
-          const outcome = resolveSignalOutcome(item);
           return (
             <div key={item.id} className="card history-result-card">
               <div className="history-result-head">
@@ -302,7 +300,7 @@ export function TradeHistoryTable({
                 <OutcomeBadge signal={item} large />
               </div>
               <div className={`num history-result-pnl ${pnl >= 0 ? "up" : "down"}`}>
-                {item.realizedPnlPct == null && !item.closedAt && outcome.kind === "active" ? "Open" : formatLeveragedPnl(pnl)}
+                {formatLeveragedPnl(pnl)}
               </div>
               <div className="history-result-grid">
                 <span>Entry <strong className="num">{formatPrice(item.entry, item.priceScale)}</strong></span>

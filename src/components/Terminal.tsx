@@ -1338,6 +1338,15 @@ export default function Terminal({
           >
             Share
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              document.querySelector<HTMLButtonElement>(".install-btn")?.click();
+              setMoreOpen(false);
+            }}
+          >
+            Install App
+          </button>
         </div>
       ) : null}
       <nav className="bottom-nav">

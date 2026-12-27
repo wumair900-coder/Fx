@@ -1270,8 +1270,8 @@ tr.clickable:hover td { background: var(--bg-hover); }
   .bottom-nav button.active { color: var(--gold); }
   .chart-wrap,
   .chart-passive .chart-wrap {
-    min-height: 280px;
-    height: 280px !important;
+    min-height: 220px;
+    height: 220px !important;
   }
   .chart-interactive .chart-wrap {
     min-height: 340px;
@@ -1504,7 +1504,7 @@ tr.clickable:hover td { background: var(--bg-hover); }
     display: flex;
     gap: 10px;
     overflow-x: auto;
-    padding: 8px 12px;
+    padding: 6px 10px;
     border-bottom: 1px solid var(--line);
     background: var(--bg-elev);
     font-size: 11px;
@@ -1512,9 +1512,25 @@ tr.clickable:hover td { background: var(--bg-hover); }
     white-space: nowrap;
   }
   .mobile-summary-bar strong { color: var(--text); margin-left: 4px; }
-  .settings-fold > summary { padding: 8px 12px; }
+  .settings-fold > summary { padding: 6px 12px; }
   .signal-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .top-meta .auto-refresh { display: none; }
+  .topbar {
+    padding: 8px 10px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  .top-meta {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 58%;
+  }
+  .top-meta .auto-refresh,
+  .top-meta .install-btn,
+  .top-meta .share-btn,
+  .brand p.paper-notice { display: none; }
+  .toolbar { margin-bottom: 8px; }
+  .toolbar h2 { font-size: 16px; }
   .toolbar p { display: none; }
-  .charts-toolbar p { display: none; }
+  .main { padding-top: 8px; }
+  .chart-picker { margin-bottom: 8px; }
 }
