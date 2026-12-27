@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { SessionUser } from "./AuthControls";
+import { formatKsaDateTime } from "@/lib/ksaTime";
 
 type Plan = { id: "free" | "premium" | "vip"; name: string; priceLabel: string; benefits: string[] };
 type Membership = {
@@ -60,7 +61,7 @@ export default function MembershipPanel({ session }: { session: SessionUser | nu
             </div>
             <div className="stat">
               <span>Expires</span>
-              <strong>{membership.expiresAt ? new Date(membership.expiresAt).toLocaleString() : "No paid expiry"}</strong>
+              <strong>{membership.expiresAt ? formatKsaDateTime(membership.expiresAt) : "No paid expiry"}</strong>
             </div>
             <div className="stat">
               <span>Signed in</span>

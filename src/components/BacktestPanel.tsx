@@ -130,8 +130,8 @@ export default function BacktestPanel() {
             <table>
               <thead>
                 <tr>
-                  <th>Entry UTC</th>
-                  <th>Close UTC</th>
+                  <th>Entry KSA</th>
+                  <th>Close KSA</th>
                   <th>Side</th>
                   <th>Entry</th>
                   <th>Exit</th>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SessionUser } from "./AuthControls";
 import type { ChatMessage, ChatRoom } from "@/lib/community-types";
+import { formatKsaDateTime } from "@/lib/ksaTime";
 
 async function readJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
@@ -185,7 +186,7 @@ export default function CommunityChat({ session }: { session: SessionUser | null
                 <article key={message.id} className="chat-msg">
                   <header>
                     <strong>{message.userName}</strong>
-                    <time>{new Date(message.createdAt).toLocaleString()}</time>
+                    <time>{formatKsaDateTime(message.createdAt)}</time>
                   </header>
                   <p>{message.body}</p>
                   {session && session.id !== message.userId ? (

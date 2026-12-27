@@ -643,6 +643,12 @@ button.pill.auto-refresh {
   gap: 6px;
 }
 
+.chart-tz {
+  color: var(--gold);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .live-dot {
   width: 7px;
   height: 7px;
