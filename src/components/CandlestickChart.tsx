@@ -20,6 +20,7 @@ import type { Candle, ChartTimeframe, Signal } from "@/lib/types";
 import { CHART_TIMEFRAMES } from "@/lib/types";
 
 const EMPTY_CANDLES: Candle[] = [];
+const VISIBLE_CANDLES = 80;
 
 type OverlayKey = "ema" | "vwap" | "bb" | "supertrend" | "sr" | "fib";
 
@@ -88,6 +89,17 @@ function linePoints(candles: Candle[], values: number[]) {
     .filter((point): point is { time: UTCTimestamp; value: number } => Boolean(point));
 }
 
+function defaultOverlays(): Record<OverlayKey, boolean> {
+  return {
+    ema: false,
+    vwap: false,
+    bb: false,
+    supertrend: false,
+    sr: false,
+    fib: false,
+  };
+}
+
 export default function CandlestickChart({
   symbol,
   timeframe,
@@ -107,20 +119,36 @@ export default function CandlestickChart({
   const seededCandles = sanitizeCandles(initialCandles);
   const candlesRef = useRef<Candle[]>(seededCandles);
   const signalRef = useRef(signal);
+  const fittedKeyRef = useRef<string | null>(null);
   const [chartCandles, setChartCandles] = useState<Candle[]>(seededCandles);
   const [status, setStatus] = useState(seededCandles.length ? `${seededCandles.length} candles` : "Loading chart…");
   const [source, setSource] = useState(seededCandles.length ? "Live MEXC" : "—");
   const [livePrice, setLivePrice] = useState(signal?.currentPrice ?? signal?.lastPrice ?? seededCandles.at(-1)?.close ?? 0);
   const [failed, setFailed] = useState(false);
-  const [overlays, setOverlays] = useState<Record<OverlayKey, boolean>>({
-    ema: true,
-    vwap: false,
-    bb: false,
-    supertrend: false,
-    sr: true,
-    fib: false,
-  });
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!seededCandles.length);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [chartEpoch, setChartEpoch] = useState(0);
+  const [overlaysOpen, setOverlaysOpen] = useState(false);
+  const [overlays, setOverlays] = useState<Record<OverlayKey, boolean>>(defaultOverlays);
   const snapshot = useMemo(() => lastIndicatorSnapshot(chartCandles), [chartCandles]);
+  const rangeKey = `${symbol}|${timeframe}`;
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const apply = () => {
+      if (media.matches) {
+        setOverlays((prev) => ({ ...prev, ema: false, sr: false }));
+        setOverlaysOpen(false);
+      } else {
+        setOverlays((prev) => ({ ...prev, ema: true, sr: true }));
+        setOverlaysOpen(true);
+      }
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -217,6 +245,7 @@ export default function CandlestickChart({
       chartRef.current = chart;
       candleRef.current = candles;
       volumeRef.current = volume;
+      fittedKeyRef.current = null;
       resize();
       const observer = new ResizeObserver(() => resize());
       observer.observe(host);
@@ -230,15 +259,34 @@ export default function CandlestickChart({
         volumeRef.current = null;
         overlayRef.current = {};
       };
-    } catch {
+    } catch (error) {
       chartRef.current = null;
       candleRef.current = null;
       volumeRef.current = null;
+      const message = error instanceof Error ? error.message : "Chart canvas could not start";
+      window.setTimeout(() => {
+        setFailed(true);
+        setLoading(false);
+        setLoadError(message);
+        setStatus("Chart failed to start");
+      }, 0);
     }
-  }, [height, interactive, symbol]);
+  }, [height, interactive, symbol, chartEpoch]);
 
   useEffect(() => {
     let cancelled = false;
+    if (!candlesRef.current.length) candlesRef.current = sanitizeCandles(initialCandles);
+
+    function applyInitialRange(count: number) {
+      const chart = chartRef.current;
+      if (!chart || fittedKeyRef.current === rangeKey || count <= 0) return;
+      const visible = Math.min(count, VISIBLE_CANDLES);
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, count - visible),
+        to: count + 2,
+      });
+      fittedKeyRef.current = rangeKey;
+    }
 
     function paint(raw: Candle[], nextSource: string) {
       const candles = sanitizeCandles(raw);
@@ -276,12 +324,14 @@ export default function CandlestickChart({
       setLine("bbMiddle", snap.series.bbMiddle, overlays.bb);
       setLine("bbLower", snap.series.bbLower, overlays.bb);
       setLine("supertrend", snap.series.supertrend, overlays.supertrend);
-      chartRef.current?.timeScale().fitContent();
+      applyInitialRange(candles.length);
       const last = candles[candles.length - 1];
       setLivePrice(signalRef.current?.currentPrice ?? signalRef.current?.lastPrice ?? last.close);
       setSource(nextSource);
       setStatus(`${candles.length} candles`);
       setFailed(false);
+      setLoadError(null);
+      setLoading(false);
       return true;
     }
 
@@ -289,11 +339,17 @@ export default function CandlestickChart({
       if (!cancelled && initialCandles.length) paint(initialCandles, "Live MEXC");
       if (!cancelled && !chartRef.current) {
         setFailed(true);
+        setLoading(false);
+        setLoadError("Chart canvas could not start");
         setStatus("Chart failed to start");
       }
     }, 0);
 
     async function load() {
+      if (!cancelled && !candlesRef.current.length) {
+        setLoading(true);
+        setStatus("Loading chart…");
+      }
       try {
         const res = await fetch(`/api/klines?symbol=${encodeURIComponent(symbol)}&tf=${timeframe}`, {
           cache: "no-store",
@@ -303,24 +359,44 @@ export default function CandlestickChart({
         try {
           json = JSON.parse(text) as typeof json;
         } catch {
-          if (!cancelled && !candlesRef.current.length) setStatus("Chart data unavailable");
+          if (!cancelled) {
+            setLoading(false);
+            if (!candlesRef.current.length) {
+              setLoadError("Chart data unavailable");
+              setStatus("Chart data unavailable");
+            }
+          }
           return;
         }
         if (cancelled) return;
         const candles = sanitizeCandles(json.candles);
         if (!res.ok || !candles.length) {
-          if (!candlesRef.current.length) setStatus(json.error || "Chart data unavailable");
+          setLoading(false);
+          if (!candlesRef.current.length) {
+            setLoadError(json.error || "Chart data unavailable");
+            setStatus(json.error || "Chart data unavailable");
+          }
           return;
         }
         const label =
           json.meta?.source === "live" ? "Live MEXC" : json.meta?.source === "cached" ? "Cached MEXC" : "Fallback cache";
         if (!paint(candles, label)) {
           window.setTimeout(() => {
-            if (!cancelled) paint(candles, label);
+            if (!cancelled && !paint(candles, label) && !candlesRef.current.length) {
+              setLoading(false);
+              setLoadError("Chart series was not ready");
+              setStatus("Chart series was not ready");
+            }
           }, 50);
         }
-      } catch {
-        if (!cancelled && !candlesRef.current.length) setStatus("Chart request failed");
+      } catch (error) {
+        if (!cancelled) {
+          setLoading(false);
+          if (!candlesRef.current.length) {
+            setLoadError(error instanceof Error ? error.message : "Chart request failed");
+            setStatus("Chart request failed");
+          }
+        }
       }
     }
 
@@ -331,7 +407,8 @@ export default function CandlestickChart({
       clearTimeout(seed);
       clearInterval(timer);
     };
-  }, [symbol, timeframe, overlays]);
+    // initialCandles is only a seed; live polls must not reset zoom/pan.
+  }, [symbol, timeframe, overlays, retryNonce, rangeKey]);
 
   useEffect(() => {
     const series = candleRef.current;
@@ -363,7 +440,7 @@ export default function CandlestickChart({
       series.createPriceLine({
         price: spec.price,
         color: spec.color,
-        lineWidth: 1,
+        lineWidth: spec.title === "Entry" || spec.title === "SL" || spec.title.startsWith("TP") ? 2 : 1,
         lineStyle: spec.title === "Live" ? LineStyle.Solid : LineStyle.Dashed,
         axisLabelVisible: true,
         title: spec.title,
@@ -374,6 +451,20 @@ export default function CandlestickChart({
   useEffect(() => {
     signalRef.current = signal;
   }, [signal]);
+
+  useEffect(() => {
+    fittedKeyRef.current = null;
+    candlesRef.current = [];
+  }, [symbol, timeframe, retryNonce]);
+
+  function retryChart() {
+    setFailed(false);
+    setLoadError(null);
+    setLoading(true);
+    setStatus("Loading chart…");
+    setChartEpoch((value) => value + 1);
+    setRetryNonce((value) => value + 1);
+  }
 
   return (
     <div className={interactive ? "chart-interactive" : "chart-passive"}>
@@ -389,33 +480,38 @@ export default function CandlestickChart({
           <i className="live-dot" />
           LIVE · {symbol} · {status} · {source}
         </span>
+        <button className="btn" type="button" onClick={() => setOverlaysOpen((open) => !open)}>
+          Overlays / Indicators
+        </button>
         {onFullChart ? (
           <button className="btn" type="button" onClick={onFullChart}>
             Full Chart
           </button>
         ) : null}
       </div>
-      <div className="overlay-toggles">
-        {(
-          [
-            ["ema", "EMA 9/21/50/200"],
-            ["vwap", "VWAP"],
-            ["bb", "Bollinger"],
-            ["supertrend", "Supertrend"],
-            ["sr", "S/R"],
-            ["fib", "Fibonacci"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            className={`pill ${overlays[key] ? "live" : ""}`}
-            type="button"
-            onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {overlaysOpen ? (
+        <div className="overlay-toggles">
+          {(
+            [
+              ["ema", "EMA 9/21/50/200"],
+              ["vwap", "VWAP"],
+              ["bb", "Bollinger"],
+              ["supertrend", "Supertrend"],
+              ["sr", "S/R"],
+              ["fib", "Fibonacci"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              className={`pill ${overlays[key] ? "live" : ""}`}
+              type="button"
+              onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {signal ? (
         <div className="chart-trade-times">
           <span>Opened: {formatTime(signal.createdAt || signal.timestamp || "")}</span>
@@ -423,9 +519,17 @@ export default function CandlestickChart({
         </div>
       ) : null}
       <div className="chart-stage">
+        {loading ? <div className="chart-state">Loading {symbol} candles…</div> : null}
         <div className="chart-wrap" ref={hostRef} style={{ height }} />
       </div>
-      {failed ? <div className="chart-fallback">Chart canvas could not start. Price levels remain listed above.</div> : null}
+      {failed || loadError ? (
+        <div className="chart-fallback chart-error">
+          <span>{loadError || "Chart canvas could not start. Price levels remain listed above."}</span>
+          <button className="btn" type="button" onClick={retryChart}>
+            Retry
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

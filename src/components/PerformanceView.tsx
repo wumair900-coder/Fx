@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import OutcomeBadge from "./OutcomeBadge";
 import { formatPrice, formatTime } from "@/lib/format";
 import { formatLeveragedPnl } from "@/lib/leverage";
+import { resolveSignalOutcome } from "@/lib/signalOutcome";
 
 type BucketStats = {
   key: string;
@@ -231,6 +233,12 @@ export function TradeHistoryTable({
     leveragedPnlPct?: number;
     feesPct?: number;
     priceScale: number;
+    status?: string | null;
+    tp1HitAt?: string | null;
+    tp2HitAt?: string | null;
+    tp3HitAt?: string | null;
+    slHitAt?: string | null;
+    pnlPercent?: number | null;
   }>;
 }) {
   return (
@@ -269,11 +277,7 @@ export function TradeHistoryTable({
                 <td className="num">{item.closedAt ? formatTime(item.closedAt) : "—"}</td>
                 <td className="num">{item.durationLabel ?? "—"}</td>
                 <td>
-                  {item.finalResult || item.result ? (
-                    <span className={`status-badge ${item.finalResult === "WIN" || item.result === "WIN" ? "status-tp3_hit" : item.finalResult === "LOSS" || item.result === "LOSS" ? "status-sl_hit" : "status-closed"}`}>
-                      {item.finalResult || item.result}
-                    </span>
-                  ) : "OPEN"}
+                  <OutcomeBadge signal={item} />
                 </td>
                 <td className={`num ${(item.realizedPnlPct ?? item.leveragedPnlPct ?? 0) >= 0 ? "up" : "down"}`}>
                   {item.realizedPnlPct == null && !item.closedAt ? "—" : formatLeveragedPnl(item.realizedPnlPct ?? item.leveragedPnlPct ?? 0)}
@@ -285,28 +289,40 @@ export function TradeHistoryTable({
         </table>
       </div>
       <div className="history-cards">
-        {trades.map((item) => (
-          <div key={item.id} className="card" style={{ padding: 12 }}>
-            <div className="card-head" style={{ padding: 0 }}>
-              <strong>{item.symbol}</strong>
-              <span className={`dir ${item.direction}`}>{item.direction}</span>
+        {trades.map((item) => {
+          const pnl = item.realizedPnlPct ?? item.leveragedPnlPct ?? 0;
+          const outcome = resolveSignalOutcome(item);
+          return (
+            <div key={item.id} className="card history-result-card">
+              <div className="history-result-head">
+                <div>
+                  <strong>{item.symbol.replace("_", "")}</strong>
+                  <span className={`dir ${item.direction}`}>{item.direction}</span>
+                </div>
+                <OutcomeBadge signal={item} large />
+              </div>
+              <div className={`num history-result-pnl ${pnl >= 0 ? "up" : "down"}`}>
+                {item.realizedPnlPct == null && !item.closedAt && outcome.kind === "active" ? "Open" : formatLeveragedPnl(pnl)}
+              </div>
+              <div className="history-result-grid">
+                <span>Entry <strong className="num">{formatPrice(item.entry, item.priceScale)}</strong></span>
+                <span>Exit <strong className="num">{item.exitPrice || item.closePrice ? formatPrice(item.exitPrice ?? item.closePrice ?? 0, item.priceScale) : "—"}</strong></span>
+                <span>TP1 <strong className="num up">{formatPrice(item.tp1, item.priceScale)}</strong></span>
+                <span>SL <strong className="num down">{formatPrice(item.sl, item.priceScale)}</strong></span>
+              </div>
+              <p className="muted">
+                TP {formatPrice(item.tp1, item.priceScale)} / {formatPrice(item.tp2, item.priceScale)} / {formatPrice(item.tp3, item.priceScale)}
+                {" · "}{item.leverage ?? 20}x
+                {item.feesPct != null ? ` · Fees ${item.feesPct.toFixed(2)}%` : ""}
+              </p>
+              <p className="muted">
+                Opened {formatTime(item.createdAt || item.timestamp)}
+                {item.closedAt ? ` · Closed ${formatTime(item.closedAt)}` : ""}
+                {item.durationLabel ? ` · ${item.durationLabel}` : ""}
+              </p>
             </div>
-            <p className="muted">
-              Entry {formatPrice(item.entry, item.priceScale)} · Exit {item.exitPrice || item.closePrice ? formatPrice(item.exitPrice ?? item.closePrice ?? 0, item.priceScale) : "—"}
-              {" · "}{item.leverage ?? 20}x · {item.finalResult || item.result || "OPEN"}
-            </p>
-            <p className="muted">
-              Opened {formatTime(item.createdAt || item.timestamp)}
-              {item.closedAt ? ` · Closed ${formatTime(item.closedAt)}` : ""}
-              {item.durationLabel ? ` · ${item.durationLabel}` : ""}
-            </p>
-            <p className="muted">
-              TP {formatPrice(item.tp1, item.priceScale)} / {formatPrice(item.tp2, item.priceScale)} / {formatPrice(item.tp3, item.priceScale)} · SL {formatPrice(item.sl, item.priceScale)}
-              {" · "}PnL {formatLeveragedPnl(item.realizedPnlPct ?? item.leveragedPnlPct ?? 0)}
-              {item.feesPct != null ? ` · Fees ${item.feesPct.toFixed(2)}%` : ""}
-            </p>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </>
   );
