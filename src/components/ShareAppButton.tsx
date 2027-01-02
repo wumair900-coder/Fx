@@ -74,7 +74,7 @@ export default function ShareAppButton() {
             >
               <div className="install-card share-card" onClick={(event) => event.stopPropagation()}>
                 <div className="install-brand">
-                  <img className="brand-logo" src="/logo.png" alt="UMAIR_FX" width={40} height={40} />
+                  <img className="brand-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={40} height={40} />
                   <h2 id="share-title">Share UMAIR_FX</h2>
                 </div>
                 <p>Send the live app link to anyone. No login is required.</p>

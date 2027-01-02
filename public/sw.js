@@ -1,4 +1,4 @@
-const CACHE = "umair-fx-v3";
+const CACHE = "umair-fx-v4";
 const ICON_PATHS = new Set([
   "/logo.png",
   "/icons/icon-192.png",
