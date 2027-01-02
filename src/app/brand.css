@@ -29,6 +29,38 @@
   overflow-x: auto;
 }
 
+.result-section header,
+.signal-board-section > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.signal-board-section > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.signal-board-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.signal-board-section > summary h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.signal-board {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.signal-board .grid-signals {
+  margin-top: 10px;
+}
+
 .wallet-form {
   display: grid;
   gap: 8px;
