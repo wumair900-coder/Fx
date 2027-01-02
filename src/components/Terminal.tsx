@@ -43,6 +43,7 @@ import {
   isWinOutcome,
   outcomeHitTime,
 } from "@/lib/signalOutcome";
+import { classifyFinalResult } from "@/lib/resultSections";
 import { downloadText, historyToCsv } from "@/lib/vault";
 import type {
   AnalystReport,
@@ -81,7 +82,6 @@ type View =
   | "wallet"
   | "admin";
 type HistoryFilter = "all" | "active" | "tp" | "sl" | "time" | "LONG" | "SHORT";
-type SignalFilter = "all" | "active" | "tp" | "sl";
 
 type HistorySignal = Signal & { status: string; createdAt: string };
 
@@ -155,10 +155,15 @@ export default function Terminal({
     TP3: [],
     SL: [],
   });
+  const [resultCounts, setResultCounts] = useState<Record<"TP1" | "TP2" | "TP3" | "SL", number>>({
+    TP1: 0,
+    TP2: 0,
+    TP3: 0,
+    SL: 0,
+  });
   const [paywall, setPaywall] = useState(false);
   const [summary, setSummary] = useState<HistorySummary | null>(null);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
-  const [signalFilter, setSignalFilter] = useState<SignalFilter>("all");
   const [historyQuery, setHistoryQuery] = useState("");
   const [feePct, setFeePct] = useState("0.1");
   const [checkingHits, setCheckingHits] = useState(false);
@@ -354,6 +359,7 @@ export default function Terminal({
     const resultsRes = await fetch(`/api/signals/results?fee=${encodeURIComponent(feePct)}&limit=40&offset=0`, { cache: "no-store" });
     const resultsJson = await readJson<{
       sections?: Record<"TP1" | "TP2" | "TP3" | "SL", ResultSignal[]>;
+      counts?: Record<"TP1" | "TP2" | "TP3" | "SL", number>;
     }>(resultsRes);
     if (resultsJson.sections) {
       setResultSections((prev) => ({
@@ -363,6 +369,7 @@ export default function Terminal({
         SL: mergeResults(prev.SL, resultsJson.sections?.SL || []),
       }));
     }
+    if (resultsJson.counts) setResultCounts(resultsJson.counts);
     if (full && (json.total ?? 0) > (json.signals?.length ?? 0)) {
       let offset = json.signals?.length ?? 0;
       while (offset < (json.total ?? 0)) {
@@ -401,6 +408,22 @@ export default function Terminal({
     if (json.error) setError(json.error);
   }, [feePct]);
 
+  const loadResultSections = useCallback(async () => {
+    const resultsRes = await fetch(`/api/signals/results?fee=${encodeURIComponent(feePct)}&limit=40&offset=0`, { cache: "no-store" });
+    if (resultsRes.status === 402) {
+      setPaywall(true);
+      setResultSections({ TP1: [], TP2: [], TP3: [], SL: [] });
+      setResultCounts({ TP1: 0, TP2: 0, TP3: 0, SL: 0 });
+      return;
+    }
+    const resultsJson = await readJson<{
+      sections?: Record<"TP1" | "TP2" | "TP3" | "SL", ResultSignal[]>;
+      counts?: Record<"TP1" | "TP2" | "TP3" | "SL", number>;
+    }>(resultsRes);
+    if (resultsJson.sections) setResultSections(resultsJson.sections);
+    if (resultsJson.counts) setResultCounts(resultsJson.counts);
+  }, [feePct]);
+
   const checkLiveHits = useCallback(async (silent = false) => {
     if (!silent) setCheckingHits(true);
     try {
@@ -422,6 +445,7 @@ export default function Terminal({
       });
       if (!json.summary) throw new Error("Hit check response did not include database counters");
       setSummary(json.summary);
+      await loadResultSections();
       setSignals((prev) =>
         prev.map((signal) => {
           const saved = (json.signals || []).find((item) => item.id === signal.id);
@@ -464,7 +488,7 @@ export default function Terminal({
     } finally {
       if (!silent) setCheckingHits(false);
     }
-  }, [feePct]);
+  }, [feePct, loadResultSections]);
 
   const loadIntel = useCallback(async () => {
     const [dash, scan, whale, deriv, report] = await Promise.all([
@@ -569,7 +593,11 @@ export default function Terminal({
           if (!overviewRef.current) throw err;
         }
         if (view === "signals" || view === "dashboard" || view === "analyst") await loadSignals(false);
-        if (view === "signals" || view === "history" || view === "performance") await loadHistory(true);
+        if (view === "signals") {
+          await loadResultSections();
+          await loadHistory(false);
+        }
+        if (view === "history" || view === "performance") await loadHistory(true);
         if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
           await loadIntel().catch(() => undefined);
         }
@@ -583,7 +611,7 @@ export default function Terminal({
     return () => {
       cancelled = true;
     };
-  }, [view, session?.id, loadMarket, loadSignals, loadHistory, checkLiveHits, loadIntel]);
+  }, [view, session?.id, loadMarket, loadSignals, loadHistory, loadResultSections, checkLiveHits, loadIntel]);
 
   useEffect(() => {
     if (view !== "listings") return;
@@ -653,26 +681,37 @@ export default function Terminal({
     return [...rows].sort((a, b) => outcomeHitTime(b) - outcomeHitTime(a));
   }, [history, historyFilter, historyQuery]);
 
-  const signalBoard = useMemo(() => {
-    const byId = new Map<string, Signal>();
-    for (const item of history) byId.set(item.id, item);
-    for (const item of signals) {
-      const saved = byId.get(item.id);
-      byId.set(item.id, saved ? { ...saved, ...item, candles: item.candles?.length ? item.candles : saved.candles } : item);
-    }
-    const liveIds = new Set(signals.map((item) => item.id));
-    const closed = history.filter((item) => !liveIds.has(item.id) && (isWinOutcome(item) || isLossOutcome(item) || isTimeClosedOutcome(item)));
-    return [...signals.map((item) => byId.get(item.id) ?? item), ...closed];
-  }, [history, signals]);
+  const activeSignals = useMemo(
+    () => signals.filter((signal) => classifyFinalResult(signal) === "OPEN"),
+    [signals],
+  );
 
-  const signalCounts = useMemo(() => countOutcomes(signalBoard), [signalBoard]);
-
-  const filteredSignals = useMemo(() => {
-    if (signalFilter === "active") return signalBoard.filter(isActiveOutcome);
-    if (signalFilter === "tp") return [...signalBoard.filter(isWinOutcome)].sort((a, b) => outcomeHitTime(b) - outcomeHitTime(a));
-    if (signalFilter === "sl") return [...signalBoard.filter(isLossOutcome)].sort((a, b) => outcomeHitTime(b) - outcomeHitTime(a));
-    return signalBoard;
-  }, [signalBoard, signalFilter]);
+  const signalResultSections = useMemo(() => {
+    const mergeLive = (section: "TP1" | "TP2" | "TP3" | "SL") => {
+      const live = signals
+        .filter((signal) => classifyFinalResult(signal) === section)
+        .map((signal) => ({
+          id: signal.id,
+          symbol: signal.symbol,
+          direction: signal.direction,
+          entry: signal.entry,
+          tp1: signal.tp1,
+          tp2: signal.tp2,
+          tp3: signal.tp3,
+          sl: signal.sl,
+          createdAt: signal.createdAt || signal.timestamp,
+          finalResult: section,
+          status: signal.status,
+        }));
+      return mergeResults(resultSections[section], live);
+    };
+    return {
+      TP1: mergeLive("TP1"),
+      TP2: mergeLive("TP2"),
+      TP3: mergeLive("TP3"),
+      SL: mergeLive("SL"),
+    };
+  }, [resultSections, signals]);
 
   const recentResults = useMemo(() => {
     return history
@@ -1005,24 +1044,31 @@ export default function Terminal({
                   </button>
                 </div>
               </div>
-              <div className="filter-pills signal-filter-pills">
-                {(
-                  [
-                    ["all", `All (${signalCounts.all})`],
-                    ["active", `Active (${signalCounts.active})`],
-                    ["tp", `WIN (TP) (${signalCounts.win})`],
-                    ["sl", `LOSS (SL) (${signalCounts.loss})`],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    className={`pill ${signalFilter === id ? "cached" : ""}`}
-                    type="button"
-                    onClick={() => setSignalFilter(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div className="signal-board">
+                <details className="result-section signal-board-section" open>
+                  <summary>
+                    <h3>Open / Active signals</h3>
+                    <span className="num">{activeSignals.length}</span>
+                  </summary>
+                  {loading && !signals.length ? <div className="loading">Scanning liquid MEXC USDT-M perpetuals…</div> : null}
+                  {!loading && !activeSignals.length ? (
+                    <div className="empty">No open signals on this scan. The bar is not lowered and no signal is invented.</div>
+                  ) : (
+                    <div className="grid-signals">
+                      {activeSignals.map((signal, index) => (
+                        <SignalCard
+                          key={signal.id}
+                          signal={signal}
+                          defaultOpen={index === 0}
+                          onFullChart={() => {
+                            selectChartSignal(signal);
+                            setView("charts");
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </details>
               </div>
               {recentResults.length ? (
                 <div className="recent-results" aria-label="Recent results">
@@ -1043,27 +1089,7 @@ export default function Terminal({
                   ))}
                 </div>
               ) : null}
-              {loading && !signals.length ? <div className="loading">Scanning liquid MEXC USDT-M perpetuals…</div> : null}
-              {!loading && !filteredSignals.length ? (
-                <div className="empty">
-                  {signalFilter === "all"
-                    ? "No pair met the minimum confluence score on this scan. The bar is not lowered and no signal is invented."
-                    : "No saved signals match this filter yet."}
-                </div>
-              ) : null}
-              <div className="grid-signals">
-                {filteredSignals.map((signal, index) => (
-                  <SignalCard
-                    key={signal.id}
-                    signal={signal}
-                    defaultOpen={index === 0}
-                    onFullChart={() => {
-                      selectChartSignal(signal);
-                      setView("charts");
-                    }}
-                  />
-                ))}
-              </div>
+              <ResultSections sections={signalResultSections} counts={resultCounts} collapsible />
             </>
           )}
 
@@ -1295,7 +1321,7 @@ export default function Terminal({
           ) : null}
           {view === "history" && !paywall && (
             <>
-              <ResultSections sections={resultSections} />
+              <ResultSections sections={resultSections} counts={resultCounts} />
               <div className="toolbar">
                 <div>
                   <h2>Complete Trade History</h2>
