@@ -426,7 +426,7 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
           (b.activityScore ?? 0) - (a.activityScore ?? 0) ||
           b.rr - a.rr,
       )
-      .slice(0, 10);
+      .slice(0, 40);
 
     const source = market.meta.source;
     const meta: SourceMeta = {

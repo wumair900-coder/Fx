@@ -1,4 +1,5 @@
 import { analyzeSymbol } from "@/lib/market";
+import { requireSignalAccess } from "@/lib/signalAccess";
 import { persistSignals } from "@/lib/store";
 import { ensureTracker } from "@/lib/tracker";
 import type { Timeframe } from "@/lib/types";
@@ -7,6 +8,8 @@ import { TIMEFRAMES } from "@/lib/types";
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
+  const gate = await requireSignalAccess(request);
+  if (gate.response) return gate.response;
   try {
     const url = new URL(request.url);
     const symbol = (url.searchParams.get("symbol") || "").toUpperCase();
@@ -22,13 +25,20 @@ export async function GET(request: Request) {
     }
     ensureTracker();
     try {
-      await persistSignals([result.signal], "manual");
+      const saved = await persistSignals([result.signal], "manual");
+      if (!saved.length) {
+        return Response.json({
+          ...result,
+          persisted: false,
+          message: "This coin already had a signal in the last 24 hours, or the daily signal cap is full.",
+        });
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to persist analyzed signal";
       console.error("Failed to persist analyzed signal", error);
       return Response.json({ error: message, signal: null }, { status: 503 });
     }
-    return Response.json(result);
+    return Response.json({ ...result, persisted: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Analysis failed";
     return Response.json(

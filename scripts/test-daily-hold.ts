@@ -80,9 +80,9 @@ async function main() {
     [legacyClosed.id],
   );
 
-  const activeInj = fakeSignal({
-    id: "INJ_USDT-15m-LONG-2026-12-27-active",
-    symbol: "INJ_USDT",
+  const activeSol = fakeSignal({
+    id: "SOL_USDT-15m-LONG-2026-12-27-active",
+    symbol: "SOL_USDT",
     sl: 90,
     candleTime: firstCandle,
   });
@@ -92,12 +92,12 @@ async function main() {
     sl: 90,
     candleTime: firstCandle,
   });
-  await persistSignals([activeInj, activeUni], "daily");
+  await persistSignals([activeSol, activeUni], "daily");
 
   const heldEmptyScan = await enrichDailySignals([], "15m");
   assert(heldEmptyScan.length === 2, `empty rescan should still hold 2 ACTIVE signals, got ${heldEmptyScan.length}`);
   assert(heldEmptyScan.every((signal) => signal.status === "ACTIVE" || signal.status === "OPEN"), "held daily signals must stay open");
-  assert(heldEmptyScan.some((signal) => signal.symbol === "INJ_USDT") && heldEmptyScan.some((signal) => signal.symbol === "UNI_USDT"), "ACTIVE INJ/UNI missing after empty scan");
+  assert(heldEmptyScan.some((signal) => signal.symbol === "SOL_USDT") && heldEmptyScan.some((signal) => signal.symbol === "UNI_USDT"), "ACTIVE SOL/UNI missing after empty scan");
   assert(!heldEmptyScan.some((signal) => signal.status === "TIME_CLOSE"), "TIME_CLOSE rows leaked onto the daily Signals list");
 
   const staleScan = await enrichDailySignals(
@@ -127,33 +127,20 @@ async function main() {
     "select id, candle_time, entry, status from signals where symbol = $1 and timeframe = '15m' order by candle_time",
     ["INJ_USDT"],
   );
-  assert(laterRows.length === 3, `later candle on the same day was blocked, count=${laterRows.length}`);
-  assert(laterRows.some((row) => Number(row.candle_time) === laterCandle && Number(row.entry) === 101), "later candle signal was not saved");
-  const verified = await sql<{ entry: number; tp1: number; tp2: number; tp3: number; sl: number; created_at: string | Date }>(
-    "select entry, tp1, tp2, tp3, sl, created_at from signals where candle_time = $1 and symbol = $2",
-    [laterCandle, "INJ_USDT"],
-  );
-  assert(Number(verified[0]?.entry) === 101 && Number(verified[0]?.sl) === 91 && Number(verified[0]?.tp1) === 111, "saved later-candle levels were not immutable");
-  assert(verified[0]?.created_at, "created_at missing after verified save");
+  assert(laterRows.length === 1, `same coin received another signal inside 24h, count=${laterRows.length}`);
+  assert(!laterRows.some((row) => Number(row.candle_time) === laterCandle), "later candle on a cooled-down coin was saved");
 
-  await persistSignals(
-    [
-      fakeSignal({
-        id: "INJ_USDT-15m-LONG-duplicate-later",
-        symbol: "INJ_USDT",
-        sl: 80,
-        candleTime: laterCandle,
-        entry: 120,
-      }),
-    ],
-    "daily",
-  );
-  const afterDup = await sql<{ n: number; entry: number }>(
-    "select count(*)::int as n, min(entry) as entry from signals where symbol = $1 and timeframe = '15m' and candle_time = $2",
-    ["INJ_USDT", laterCandle],
-  );
-  assert(Number(afterDup[0]?.n) === 1, "same symbol+timeframe+candle was not blocked");
-  assert(Number(afterDup[0]?.entry) === 101, "duplicate save overwrote locked entry");
+  const laterUni = fakeSignal({
+    id: "UNI_USDT-15m-LONG-later",
+    symbol: "UNI_USDT",
+    sl: 91,
+    tp1: 111,
+    candleTime: laterCandle,
+    entry: 101,
+  });
+  await persistSignals([laterUni], "daily");
+  const uniRows = await sql<{ n: number }>(`select count(*)::int as n from signals where symbol = $1`, ["UNI_USDT"]);
+  assert(Number(uniRows[0]?.n) === 1, "UNI received a second signal inside 24h");
 
   const openedAt = new Date(Date.now() - 16 * 60_000);
   await sql(`update signals set created_at = $2, last_checked_at = $2 where id = $1`, [activeUni.id, openedAt.toISOString()]);
@@ -161,7 +148,7 @@ async function main() {
     async getQuotes() {
       return new Map([
         ["UNI_USDT", { lastPrice: 100.4, markPrice: 100.4 }],
-        ["INJ_USDT", { lastPrice: 100.4, markPrice: 100.4 }],
+        ["SOL_USDT", { lastPrice: 100.4, markPrice: 100.4 }],
       ]);
     },
     async getCandles() {

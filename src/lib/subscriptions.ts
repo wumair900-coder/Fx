@@ -2,14 +2,15 @@ import { randomBytes } from "node:crypto";
 import type { AuthUser } from "./auth";
 import { effectiveTier, normalizeTier } from "./access";
 import { sql } from "./db";
+import { paymentPublicStatus, planPriceUsdt, startCheckout as startPaidCheckout, subscriptionDays } from "./payments";
 
 export const MEMBERSHIP_PLANS = [
   {
     id: "free" as const,
     name: "Free",
-    priceLabel: "$0",
+    priceLabel: "No signals",
     benefits: [
-      "Public daily signals, charts, scanner, and history",
+      "Market scanner, charts, and public analytics",
       "View approved community stories",
       "Post text stories after sign-in",
       "GENERAL live chat",
@@ -18,18 +19,18 @@ export const MEMBERSHIP_PLANS = [
   {
     id: "premium" as const,
     name: "Premium",
-    priceLabel: "Paid tier",
+    priceLabel: "Paid in USDT",
     benefits: [
-      "Everything in Free",
+      "Daily trading signals while the subscription is active",
+      "TP1 / TP2 / TP3 / SL result history",
       "Image and short video stories",
       "Coin discussion rooms such as BTC_USDT, ETH_USDT, and SOL_USDT",
-      "Premium signal feed access check",
     ],
   },
   {
     id: "vip" as const,
     name: "VIP",
-    priceLabel: "Paid tier",
+    priceLabel: "Paid in USDT",
     benefits: [
       "Everything in Premium",
       "LONG and SHORT signal discussion rooms",
@@ -39,29 +40,13 @@ export const MEMBERSHIP_PLANS = [
   },
 ];
 
-function paymentKeysPresent() {
-  return {
-    stripe: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
-    crypto: Boolean(process.env.CRYPTO_PAYMENT_KEY?.trim()),
-  };
-}
-
 export function paymentScaffoldStatus() {
-  const keys = paymentKeysPresent();
-  const configured = keys.stripe || keys.crypto;
-  return {
-    configured,
-    stripeConfigured: keys.stripe,
-    cryptoConfigured: keys.crypto,
-    awaitingKeys: !configured,
-    message: configured
-      ? "Payment keys are present on the server. Checkout stays disabled until a live Stripe or crypto provider session is completed. No charge is created from this scaffold."
-      : "Payment integration is awaiting Stripe/crypto payment keys. No charge was made.",
-  };
+  return paymentPublicStatus();
 }
 
 export async function getMembership(user: AuthUser | null) {
   const tier = effectiveTier(user);
+  const payment = paymentPublicStatus();
   return {
     signedIn: Boolean(user),
     currentTier: user ? normalizeTier(user.subscriptionTier) : "free",
@@ -72,27 +57,21 @@ export async function getMembership(user: AuthUser | null) {
       Boolean(user?.subscriptionExpiresAt) &&
       normalizeTier(user?.subscriptionTier) !== "free" &&
       new Date(user!.subscriptionExpiresAt as string).getTime() <= Date.now(),
-    plans: MEMBERSHIP_PLANS,
-    payment: paymentScaffoldStatus(),
+    canReceiveSignals: Boolean(user && (user.role === "owner" || user.role === "admin" || tier === "premium" || tier === "vip")),
+    plans: MEMBERSHIP_PLANS.map((plan) => ({
+      ...plan,
+      priceLabel:
+        plan.id === "free"
+          ? "Free"
+          : `${planPriceUsdt(plan.id)} USDT / ${subscriptionDays()} days`,
+      priceUsdt: plan.id === "free" ? 0 : planPriceUsdt(plan.id),
+    })),
+    payment,
   };
 }
 
 export async function startCheckout(user: AuthUser, tierInput: string) {
-  const tier = normalizeTier(tierInput);
-  if (tier === "free") throw new Error("Choose Premium or VIP to upgrade");
-  const payment = paymentScaffoldStatus();
-  await sql(
-    `insert into subscription_events (id, user_id, tier, action, actor_id, note)
-     values ($1,$2,$3,'checkout_attempt',$2,$4)`,
-    [`sub_${randomBytes(8).toString("hex")}`, user.id, tier, payment.message],
-  );
-  return {
-    ok: false,
-    charged: false,
-    tier,
-    payment,
-    error: payment.message,
-  };
+  return startPaidCheckout(user, tierInput);
 }
 
 export async function assignSubscription(input: {

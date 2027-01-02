@@ -1,10 +1,13 @@
 import { resolveFeePct } from "@/config/trading";
+import { requireSignalAccess } from "@/lib/signalAccess";
 import { listHistory } from "@/lib/store";
 import { ensureTracker, runMonitorCycle } from "@/lib/tracker";
 
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
+  const gate = await requireSignalAccess(request);
+  if (gate.response) return gate.response;
   ensureTracker();
   try {
     const fee = resolveFeePct(new URL(request.url).searchParams.get("fee"));

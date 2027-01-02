@@ -12,7 +12,7 @@ type Membership = {
   expiresAt: string | null;
   expired: boolean;
   plans: Plan[];
-  payment: { configured: boolean; awaitingKeys: boolean; message: string };
+  payment: { configured: boolean; awaitingKeys: boolean; sandbox?: boolean; message: string };
 };
 
 export default function MembershipPanel({ session }: { session: SessionUser | null }) {
@@ -21,13 +21,20 @@ export default function MembershipPanel({ session }: { session: SessionUser | nu
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     fetch("/api/subscriptions", { cache: "no-store" })
       .then((res) => res.json() as Promise<{ membership?: Membership; error?: string }>)
       .then((json) => {
+        if (cancelled) return;
         if (!json.membership) throw new Error(json.error || "Could not load membership");
         setMembership(json.membership);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Could not load membership"));
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load membership");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [session]);
 
   async function upgrade(tier: "premium" | "vip") {
@@ -38,9 +45,37 @@ export default function MembershipPanel({ session }: { session: SessionUser | nu
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tier }),
     });
-    const json = (await res.json()) as { error?: string; charged?: boolean; payment?: { message?: string } };
-    setNotice(json.charged ? "Unexpected charge flag; payment was not confirmed." : "Checkout did not charge a card.");
-    if (json.charged) setError("Unexpected charge flag; payment was not confirmed.");
+    const json = (await res.json()) as {
+      error?: string;
+      charged?: boolean;
+      sandbox?: boolean;
+      orderId?: string;
+      checkoutUrl?: string;
+      payment?: { message?: string };
+    };
+    if (!res.ok) {
+      setError(json.error || json.payment?.message || "Checkout is not available");
+      return;
+    }
+    if (json.checkoutUrl) {
+      window.location.assign(json.checkoutUrl);
+      return;
+    }
+    if (json.sandbox && json.orderId) {
+      const confirm = await fetch("/api/payments/sandbox/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: json.orderId }),
+      });
+      const confirmed = (await confirm.json()) as { error?: string; expiresAt?: string };
+      if (!confirm.ok) throw new Error(confirmed.error || "Sandbox payment failed");
+      setNotice("Sandbox payment confirmed. USDT was credited to the owner wallet and the subscription is active.");
+      const refreshed = await fetch("/api/subscriptions", { cache: "no-store" });
+      const membershipJson = (await refreshed.json()) as { membership?: Membership; error?: string };
+      if (membershipJson.membership) setMembership(membershipJson.membership);
+      return;
+    }
+    setNotice("Checkout started. The subscription activates only after the payment is confirmed.");
   }
 
   return (
@@ -48,7 +83,7 @@ export default function MembershipPanel({ session }: { session: SessionUser | nu
       <div className="section-head">
         <div>
           <h2>Membership</h2>
-          <p>Free, Premium, and VIP tiers are stored in the database with expiry tracking.</p>
+          <p>Signals are a paid subscription. Pay in USDT. Access stops when the subscription expires.</p>
         </div>
       </div>
       {error ? <div className="error-banner">{error}</div> : null}
@@ -68,9 +103,9 @@ export default function MembershipPanel({ session }: { session: SessionUser | nu
               <strong>{session ? session.name : "Guest"}</strong>
             </div>
           </div>
-          {membership.expired ? <p className="muted">Your paid tier expired and access returned to Free.</p> : null}
+          {membership.expired ? <p className="muted">Your paid tier expired. New signals stay hidden until you renew.</p> : null}
           {membership.accessTier && membership.accessTier !== membership.storedTier ? (
-            <p className="muted">Community access: {membership.accessTier.toUpperCase()} because this account is an owner or admin.</p>
+            <p className="muted">Signal access: {membership.accessTier.toUpperCase()} because this account is an owner or admin.</p>
           ) : null}
           <div className="plan-grid">
             {membership.plans.map((plan) => (
@@ -83,18 +118,23 @@ export default function MembershipPanel({ session }: { session: SessionUser | nu
                   ))}
                 </ul>
                 {plan.id !== "free" ? (
-                  <button className="btn primary" type="button" disabled={!session} onClick={() => upgrade(plan.id as "premium" | "vip")}>
-                    Upgrade to {plan.name}
+                  <button
+                    className="btn primary"
+                    type="button"
+                    disabled={!session || !membership.payment.configured}
+                    onClick={() => upgrade(plan.id as "premium" | "vip").catch((err) => setError(err.message))}
+                  >
+                    Pay {plan.name} in USDT
                   </button>
                 ) : null}
               </article>
             ))}
           </div>
           <div className="payment-scaffold">
-            <strong>Payment integration</strong>
+            <strong>USDT payments</strong>
             <p>{membership.payment.message}</p>
             {notice ? <p className="muted">{notice}</p> : null}
-            <p className="muted">Admins can assign or extend Premium and VIP immediately from the Admin panel. Checkout never marks a payment as paid by itself.</p>
+            <p className="muted">A subscription is activated only after a confirmed payment. Checkout never marks a payment paid by itself.</p>
           </div>
         </>
       ) : (

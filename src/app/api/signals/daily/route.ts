@@ -1,4 +1,5 @@
 import { attachChartCandles, attachLiveMarket, scanDailySignals } from "@/lib/market";
+import { requireSignalAccess } from "@/lib/signalAccess";
 import { enrichDailySignals } from "@/lib/store";
 import { ensureTracker, runMonitorCycle } from "@/lib/tracker";
 import type { Signal, SourceMeta, Timeframe } from "@/lib/types";
@@ -17,6 +18,9 @@ function fallbackMeta(error: string | null): SourceMeta {
 }
 
 export async function GET(request: Request) {
+  const gate = await requireSignalAccess(request);
+  if (gate.response) return gate.response;
+
   const url = new URL(request.url);
   const tfParam = url.searchParams.get("tf") || "1h";
   const timeframe: Timeframe = TIMEFRAMES.includes(tfParam as Timeframe) ? (tfParam as Timeframe) : "1h";
