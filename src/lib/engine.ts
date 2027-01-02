@@ -6,7 +6,7 @@ import {
   MIN_CONFLUENCE_SCORE,
   MIN_ORDERBOOK_DEPTH_USDT,
 } from "../config/trading";
-import { entryFilterReason, leverageForStop, sizeSignalLevels } from "./signalRisk";
+import { entryFilterReason, leverageForNewSignal, sizeSignalLevels } from "./signalRisk";
 import {
   adx,
   atr,
@@ -412,14 +412,29 @@ export function analyzeCandles(input: {
 
   const atrPct = (atr14[i] / price) * 100;
   const atrLev = recommendedLeverage(atrPct, input.detail.maxLeverage || 1);
-  const recLev = leverageForStop({
+  const sizedLeverage = leverageForNewSignal({
     direction: chosen.direction,
     entry,
     sl: levels.sl,
     maxLeverage: input.detail.maxLeverage || 1,
     atrCap: atrLev,
   });
-  if (recLev == null) return fail("liquidation");
+  if ("reject" in sizedLeverage) {
+    if (!historical) {
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          scope: "engine",
+          event: "signal_rejected",
+          reason: sizedLeverage.reject,
+          symbol: input.symbol,
+          timeframe: input.timeframe,
+        }),
+      );
+    }
+    return fail(sizedLeverage.reject);
+  }
+  const recLev = sizedLeverage.leverage;
   const trendDirection = trendFromEmas(price, ema9[i] || ema20[i], ema21[i] || ema50[i], ema50[i]);
   const analysis = extraReasons.join(". ");
 
@@ -447,7 +462,7 @@ export function analyzeCandles(input: {
     confluence: chosen.eval.score,
     score: chosen.eval.score,
     leverage: recLev,
-    leverageMin: 1,
+    leverageMin: sizedLeverage.leverageMin,
     leverageMax: Math.max(1, input.detail.maxLeverage || 1),
     reasons: extraReasons,
     tags: [...new Set(tags)],
