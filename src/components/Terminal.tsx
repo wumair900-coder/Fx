@@ -20,7 +20,6 @@ import CommunityChat from "./CommunityChat";
 import MembershipPanel from "./MembershipPanel";
 import StoriesPanel from "./StoriesPanel";
 import HomeStories from "./stories/HomeStories";
-import HeroBanner from "./HeroBanner";
 import ResultSections, { type ResultSignal } from "./ResultSections";
 import WalletPanel from "./WalletPanel";
 import { useMexcSocket } from "@/hooks/useMexcSocket";
@@ -638,10 +637,10 @@ export default function Terminal({
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <img className="brand-logo" src="/logo.png" alt="UMAIR_FX" width={36} height={36} />
+          <img className="brand-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={36} height={36} />
           <div>
             <h1>UMAIR_FX</h1>
-            <p className="paper-notice">Paper Trading Only — Signals are not guaranteed</p>
+            <p className="paper-notice">No Financial Advice</p>
           </div>
         </div>
         <div className="top-meta">
@@ -669,8 +668,6 @@ export default function Terminal({
           <InstallAppButton />
         </div>
       </header>
-
-      <HeroBanner />
 
       <section className="mobile-summary-bar" aria-label="Market and signal summary">
         <span>Pairs <strong className="num">{overview?.pairsDetected ?? "—"}</strong></span>
@@ -1357,8 +1354,8 @@ export default function Terminal({
           {view === "calculator" && <RiskSuite session={session} selected={selected} />}
 
           <p className="disclaimer">
-            <img className="footer-logo" src="/logo.png" alt="UMAIR_FX" width={22} height={22} />
-            UMAIR_FX signals are automated technical analysis of public MEXC Futures market data for informational purposes only
+            <img className="footer-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={22} height={22} />
+            No Financial Advice. UMAIR_FX signals are automated technical analysis of public MEXC Futures market data for informational purposes only
             and are not financial advice. Futures trading involves substantial risk of loss. Always verify live prices on
             MEXC before acting. Data status is labeled Live, Cached, or Fallback and is never silently replaced with
             synthetic prices.
