@@ -1,5 +1,6 @@
 import {
   LIQUIDATION_BUFFER_PCT,
+  SIGNAL_MIN_LEVERAGE,
   MAX_SL_PCT,
   MIN_VOLUME_RATIO,
   RSI_LONG_MAX,
@@ -119,6 +120,25 @@ export function leverageForStop(input: {
     if (stopClearsLiquidation(input.direction, input.entry, input.sl, leverage)) return leverage;
   }
   return null;
+}
+
+export function leverageForNewSignal(input: {
+  direction: Direction;
+  entry: number;
+  sl: number;
+  maxLeverage: number;
+  atrCap: number;
+}): { leverage: number; leverageMin: number } | { reject: string } {
+  const exchangeMax = Math.max(1, Math.floor(input.maxLeverage || 1));
+  const minLeverage = Math.max(1, Math.floor(SIGNAL_MIN_LEVERAGE));
+  if (exchangeMax < minLeverage) return { reject: "leverage-max" };
+
+  const computed = leverageForStop(input);
+  if (computed == null) return { reject: "liquidation" };
+
+  const leverage = Math.min(Math.max(computed, minLeverage), exchangeMax);
+  if (!stopClearsLiquidation(input.direction, input.entry, input.sl, leverage)) return { reject: "liquidation" };
+  return { leverage, leverageMin: minLeverage };
 }
 
 export function entryFilterReason(input: {

@@ -11,6 +11,7 @@ import {
 import { liquidationPrice } from "../src/lib/leverage.ts";
 import {
   entryFilterReason,
+  leverageForNewSignal,
   leverageForStop,
   publishRejection,
   sizeSignalLevels,
@@ -92,9 +93,17 @@ function main() {
     maxLeverage: 50,
     atrCap: 20,
   });
-  assert(tightStopLev != null && tightStopLev < 20, `4.5% short stop should force leverage below 20x, got ${tightStopLev}`);
+  assert(tightStopLev != null && tightStopLev < 20, `4.5% short stop should force computed leverage below 20x, got ${tightStopLev}`);
   assert(stopClearsLiquidation("SHORT", 100, 104.5, tightStopLev), "short leverage must keep liquidation beyond the stop");
   assert(publishRejection({ direction: "SHORT", entry: 100, sl: 104.5, leverage: 20 }) === "liquidation", "20x with a 4.5% stop must fail the liquidation check");
+  const tightFinal = leverageForNewSignal({
+    direction: "SHORT",
+    entry: 100,
+    sl: 104.5,
+    maxLeverage: 50,
+    atrCap: 20,
+  });
+  assert("reject" in tightFinal && tightFinal.reject === "liquidation", "a 4.5% stop must be rejected at the 20x minimum instead of lowering leverage");
 
   assert(entryFilterReason({ direction: "LONG", rsi: 62, volumeRatio: 1.1, htf: "LONG" }) == null, "aligned long should pass filters");
   assert(entryFilterReason({ direction: "LONG", rsi: 62, volumeRatio: 1.1, htf: "SHORT" }) === "against-4h-long", "long against 4h trend must fail");

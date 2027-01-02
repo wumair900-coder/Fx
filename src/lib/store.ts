@@ -1,4 +1,4 @@
-import { DB_SAVE_BACKOFF_MS, DB_SAVE_RETRIES, DEFAULT_FEE_PCT, DEFAULT_LEVERAGE, resolveFeePct } from "../config/trading";
+import { DB_SAVE_BACKOFF_MS, DB_SAVE_RETRIES, DEFAULT_FEE_PCT, DEFAULT_LEVERAGE, SIGNAL_MIN_LEVERAGE, resolveFeePct } from "../config/trading";
 import { currentOwnerId } from "./auth";
 import { sql } from "./db";
 import { canonicalStatus, isOpenStatus, isTpStatus, pnlPercent } from "./hits";
@@ -625,12 +625,16 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
         id: candleSignalId(signal.symbol, signal.timeframe, signal.direction, candleTime),
       });
     } else {
-      const rejection = publishRejection({
-        direction: signal.direction,
-        entry: signal.entry,
-        sl: signal.sl,
-        leverage: resolveLeverage(signal.leverage),
-      });
+      const leverage = resolveLeverage(signal.leverage);
+      const rejection =
+        leverage < Math.floor(SIGNAL_MIN_LEVERAGE)
+          ? "min-leverage"
+          : publishRejection({
+              direction: signal.direction,
+              entry: signal.entry,
+              sl: signal.sl,
+              leverage,
+            });
       if (rejection) {
         console.log(
           JSON.stringify({

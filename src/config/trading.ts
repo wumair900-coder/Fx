@@ -28,6 +28,7 @@ export const SL_ATR_TARGET = envNumber("SIGNAL_SL_ATR_TARGET", 1.2);
 export const MAX_SL_PCT = envNumber("SIGNAL_MAX_SL_PCT", 5);
 export const STRUCTURE_BUFFER_ATR = envNumber("SIGNAL_STRUCTURE_BUFFER_ATR", 0.1);
 export const LIQUIDATION_BUFFER_PCT = envNumber("SIGNAL_LIQ_BUFFER_PCT", 0.4);
+export const SIGNAL_MIN_LEVERAGE = envNumber("SIGNAL_MIN_LEVERAGE", 20);
 export const TP_R_MULTIPLES = [1, 2, 3] as const;
 
 export const CONFLUENCE_WEIGHTS = {

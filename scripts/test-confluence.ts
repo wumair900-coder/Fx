@@ -73,7 +73,7 @@ async function main() {
     const close = peak * (1 - 0.012 * (i + 1));
     up[idx] = { ...up[idx], open: close * 1.002, high: close * 1.004, low: close * 0.996, close, volume: 1800 };
   }
-  const reclaim = peak * 0.97;
+  const reclaim = peak * 0.985;
   up[up.length - 1] = { ...up[up.length - 1], open: reclaim * 0.998, high: reclaim * 1.006, low: reclaim * 0.994, close: reclaim, volume: 8000 };
   const htfUp = trendCandles(80, 70, 0.8, 14400, fourClose);
   const htfDown = trendCandles(80, 140, -0.8, 14400, fourClose);
@@ -154,7 +154,8 @@ async function main() {
   assert(Math.abs(signal.tp1 - (signal.entry + r)) < 0.02, "TP1 is not 1R");
   assert(Math.abs(signal.tp2 - (signal.entry + 2 * r)) < 0.02, "TP2 is not 2R");
   assert(Math.abs(signal.tp3 - (signal.entry + 3 * r)) < 0.02, "TP3 is not 3R");
-  assert(signal.leverage != null && signal.leverage >= 1, "issued leverage missing");
+  assert(signal.leverage != null && signal.leverage >= 20, `issued leverage must be at least 20x, got ${signal.leverage}`);
+  assert(signal.leverageMin >= 20, `issued leverage min must be at least 20x, got ${signal.leverageMin}`);
   assert(
     stopClearsLiquidation(signal.direction, signal.entry, signal.sl, signal.leverage),
     "issued leverage must keep liquidation beyond the stop",
