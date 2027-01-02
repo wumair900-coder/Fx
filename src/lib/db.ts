@@ -241,12 +241,34 @@ function pgQueryable(pool: pg.Pool): Queryable {
   };
 }
 
+type DbMeter = { queries: number; bytes: number };
+
+const meterState = globalThis as unknown as { umairFxDbMeter?: DbMeter };
+
+export function resetDbMeter() {
+  meterState.umairFxDbMeter = { queries: 0, bytes: 0 };
+}
+
+export function readDbMeter(): DbMeter {
+  return meterState.umairFxDbMeter ?? { queries: 0, bytes: 0 };
+}
+
+function noteDbRead(rows: unknown) {
+  if (process.env.UMAIR_FX_DB_METER !== "1") return;
+  const meter = meterState.umairFxDbMeter ?? { queries: 0, bytes: 0 };
+  meter.queries += 1;
+  meter.bytes += Buffer.byteLength(JSON.stringify(rows ?? []), "utf8");
+  meterState.umairFxDbMeter = meter;
+}
+
 export async function sql<T = Record<string, unknown>>(
   text: string,
   params: unknown[] = [],
 ): Promise<T[]> {
   const db = await readyDb();
-  return (await db.query<T>(text, params)).rows;
+  const rows = (await db.query<T>(text, params)).rows;
+  noteDbRead(rows);
+  return rows;
 }
 
 async function readyDb(): Promise<Queryable> {

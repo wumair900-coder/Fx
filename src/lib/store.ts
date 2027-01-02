@@ -6,7 +6,40 @@ import { liquidationPrice, netLeveragedPnlPct, resolveLeverage, slBeyondLiquidat
 import { publishRejection } from "./signalRisk";
 import { classifyFinalResult } from "./resultSections";
 import { coinOnCooldown, dailyCapReached, selectSignalsForIssue } from "./signalLimits";
+import { cachedRead, clearHotCache } from "./hotCache";
 import type { HistorySummary, Signal, SignalEvent, SignalStatus, Timeframe } from "./types";
+
+const LIST_SIGNAL_COLUMNS = `
+  id, symbol, display_name, direction, side, timeframe,
+  entry, entry_price, entry_low, entry_high, tp, tp1, tp2, tp3, sl,
+  tp1_pct, tp2_pct, tp3_pct, sl_pct, rr, confidence,
+  leverage, leverage_min, leverage_max, liquidation_price, sl_beyond_liquidation,
+  status, last_price, current_price, hit_price, close_price, pnl_percent, leveraged_pnl,
+  source, origin, day_key, price_scale, grade, confluence, score, risk_reward,
+  tp1_hit_at, tp2_hit_at, tp3_hit_at, sl_hit_at, created_at, updated_at, closed_at,
+  candle_time, last_checked_at, exit_price, fee_pct, close_reason, final_result
+`;
+
+const MONITOR_SIGNAL_COLUMNS = `
+  id, symbol, display_name, direction, timeframe, entry, entry_price, entry_low, entry_high,
+  tp1, tp2, tp3, sl, tp1_pct, tp2_pct, tp3_pct, sl_pct, rr, confidence,
+  leverage, leverage_min, leverage_max, liquidation_price, sl_beyond_liquidation,
+  status, last_price, current_price, hit_price, close_price, pnl_percent, leveraged_pnl,
+  source, origin, day_key, price_scale, grade, confluence, score,
+  created_at, last_checked_at, candle_time, fee_pct, exit_price, close_reason, final_result,
+  tp1_hit_at, tp2_hit_at, tp3_hit_at, sl_hit_at, updated_at, closed_at
+`;
+
+const SUMMARY_SIGNAL_COLUMNS = `
+  id, status, direction, entry, entry_price, tp1, tp2, tp3, sl,
+  current_price, last_price, close_price, exit_price, hit_price, leverage,
+  pnl_percent, leveraged_pnl, tp1_hit_at, tp2_hit_at, tp3_hit_at, sl_hit_at,
+  created_at, updated_at, closed_at, final_result
+`;
+
+export function invalidateSignalReads() {
+  clearHotCache("signals:");
+}
 
 export type SignalRow = {
   id: string;
@@ -578,7 +611,7 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
           symbol: signal.symbol,
         }),
       );
-      const row = await sql<SignalRow>(`select * from signals where id = $1 limit 1`, [candleDup[0].id]);
+      const row = await sql<SignalRow>(`select ${LIST_SIGNAL_COLUMNS} from signals where id = $1 limit 1`, [candleDup[0].id]);
       if (row[0]) saved.push(rowToSignal(row[0]));
       continue;
     }
@@ -682,27 +715,50 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
     });
     saved.push(snapshot);
   }
+  if (saved.length) invalidateSignalReads();
   return saved;
 }
 
 export async function listOpenSignals() {
   const rows = await sql<SignalRow>(
-    `select * from signals
+    `select ${MONITOR_SIGNAL_COLUMNS} from signals
      where status in ('ACTIVE', 'OPEN', 'TP1_HIT', 'TP2_HIT', 'Active', 'TP1 Hit', 'TP2 Hit')
      order by created_at asc`,
   );
   return rows;
 }
 
+export async function listOpenHistorySignals(feePct = DEFAULT_FEE_PCT) {
+  return cachedRead(`signals:open-all:${feePct}`, 8_000, async () => {
+    const rows = await sql<SignalRow>(
+      `select ${LIST_SIGNAL_COLUMNS} from signals
+       where status in ('ACTIVE', 'OPEN', 'TP1_HIT', 'TP2_HIT', 'Active', 'TP1 Hit', 'TP2 Hit')
+       order by created_at desc`,
+    );
+    return rows.map((row) => rowToSignal(row, feePct));
+  });
+}
+
 export async function listOpenDailySignals(timeframe: Timeframe, feePct = DEFAULT_FEE_PCT) {
+  return cachedRead(`signals:open:${timeframe}:${feePct}`, 8_000, async () => {
+    const rows = await sql<SignalRow>(
+      `select ${LIST_SIGNAL_COLUMNS} from signals
+       where timeframe = $1
+         and status in ('ACTIVE', 'OPEN', 'TP1_HIT', 'TP2_HIT', 'Active', 'TP1 Hit', 'TP2 Hit')
+       order by created_at desc`,
+      [timeframe],
+    );
+    return rows.map((row) => rowToSignal(row, feePct));
+  });
+}
+
+export async function loadSignalDetail(id: string, feePct = DEFAULT_FEE_PCT) {
   const rows = await sql<SignalRow>(
-    `select * from signals
-     where timeframe = $1
-       and status in ('ACTIVE', 'OPEN', 'TP1_HIT', 'TP2_HIT', 'Active', 'TP1 Hit', 'TP2 Hit')
-     order by created_at desc`,
-    [timeframe],
+    `select ${LIST_SIGNAL_COLUMNS}, reasons, indicators, tags, factor_breakdown
+     from signals where id = $1 limit 1`,
+    [id],
   );
-  return rows.map((row) => rowToSignal(row, feePct));
+  return rows[0] ? rowToSignal(rows[0], feePct) : null;
 }
 
 export async function updateSignalFromHit(row: SignalRow, patch: {
@@ -783,7 +839,17 @@ export async function updateSignalFromHit(row: SignalRow, patch: {
     }),
   });
   await writeHistorySnapshot(snapshot);
+  invalidateSignalReads();
   return snapshot;
+}
+
+export async function touchSignalCheck(id: string, currentPrice: number) {
+  await sql(
+    `update signals
+     set last_price = $2, current_price = $2, last_checked_at = now(), updated_at = now()
+     where id = $1`,
+    [id, currentPrice],
+  );
 }
 
 export function summarize(signals: HistorySignal[]): HistorySummary {
@@ -816,41 +882,71 @@ export function summarize(signals: HistorySignal[]): HistorySummary {
   };
 }
 
-export async function listHistory(feePct = DEFAULT_FEE_PCT) {
-  const fee = resolveFeePct(feePct);
-  const rows = await sql<SignalRow>(`select * from signals order by created_at desc`);
-  const signals = rows.map((row) => rowToSignal(row, fee));
-  const events = await sql<{
-    id: string;
-    signal_id: string;
-    event_type: string;
-    status: string;
-    hit_price: number | null;
-    pnl_percent: number | null;
-    created_at: string | Date;
-  }>(`select * from signal_events order by created_at desc limit 800`).catch((error) => {
-    console.error("Failed to load signal events", error);
-    return [];
+async function loadHistorySummary(fee: number) {
+  return cachedRead(`signals:summary:${fee}`, 15_000, async () => {
+    const summaryRows = await sql<SignalRow>(`select ${SUMMARY_SIGNAL_COLUMNS} from signals`);
+    const summarySignals = summaryRows.map((row) => rowToSignal(row, fee));
+    return { summary: summarize(summarySignals), total: summarySignals.length };
   });
-  return {
-    signals,
-    events: events.map(
-      (event): SignalEvent => ({
-        id: event.id,
-        signalId: event.signal_id,
-        eventType: event.event_type,
-        status: canonicalStatus(event.status),
-        hitPrice: event.hit_price == null ? null : Number(event.hit_price),
-        pnlPercent: event.pnl_percent == null ? null : Number(event.pnl_percent),
-        createdAt: new Date(event.created_at).toISOString(),
-      }),
-    ),
-    summary: summarize(signals),
-  };
+}
+
+export async function listHistory(feePct = DEFAULT_FEE_PCT, page?: { limit?: number; offset?: number }) {
+  const fee = resolveFeePct(feePct);
+  const limit = page?.limit == null ? null : Math.max(1, Math.min(100, Math.floor(page.limit)));
+  const offset = Math.max(0, Math.floor(page?.offset ?? 0));
+  const cacheKey = `signals:history:${fee}:${limit ?? "all"}:${offset}`;
+  return cachedRead(cacheKey, 8_000, async () => {
+    const packed = await loadHistorySummary(fee);
+    const rows = limit == null
+      ? await sql<SignalRow>(`select ${LIST_SIGNAL_COLUMNS} from signals order by created_at desc`)
+      : await sql<SignalRow>(
+          `select ${LIST_SIGNAL_COLUMNS} from signals order by created_at desc limit $1 offset $2`,
+          [limit, offset],
+        );
+    const signals = rows.map((row) => rowToSignal(row, fee));
+    const events = offset > 0
+      ? []
+      : await sql<{
+          id: string;
+          signal_id: string;
+          event_type: string;
+          status: string;
+          hit_price: number | null;
+          pnl_percent: number | null;
+          created_at: string | Date;
+        }>(
+          `select id, signal_id, event_type, status, hit_price, pnl_percent, created_at
+           from signal_events order by created_at desc limit 40`,
+        ).catch((error) => {
+          console.error("Failed to load signal events", error);
+          return [];
+        });
+    return {
+      signals,
+      total: packed.total,
+      limit,
+      offset,
+      events: events.map(
+        (event): SignalEvent => ({
+          id: event.id,
+          signalId: event.signal_id,
+          eventType: event.event_type,
+          status: canonicalStatus(event.status),
+          hitPrice: event.hit_price == null ? null : Number(event.hit_price),
+          pnlPercent: event.pnl_percent == null ? null : Number(event.pnl_percent),
+          createdAt: new Date(event.created_at).toISOString(),
+        }),
+      ),
+      summary: packed.summary,
+    };
+  });
 }
 
 export async function loadSignalsByDay(key = dayKey(), feePct = DEFAULT_FEE_PCT) {
-  const rows = await sql<SignalRow>(`select * from signals where day_key = $1 order by created_at desc`, [key]);
+  const rows = await sql<SignalRow>(
+    `select ${LIST_SIGNAL_COLUMNS} from signals where day_key = $1 order by created_at desc`,
+    [key],
+  );
   return rows.map((row) => rowToSignal(row, feePct));
 }
 
@@ -859,22 +955,68 @@ export async function loadDbSummary(feePct = DEFAULT_FEE_PCT) {
   return history.summary;
 }
 
-export async function listResultSections(feePct = DEFAULT_FEE_PCT) {
-  const history = await listHistory(feePct);
-  const sections = {
-    TP1: history.signals.filter((signal) => classifyFinalResult(signal) === "TP1"),
-    TP2: history.signals.filter((signal) => classifyFinalResult(signal) === "TP2"),
-    TP3: history.signals.filter((signal) => classifyFinalResult(signal) === "TP3"),
-    SL: history.signals.filter((signal) => classifyFinalResult(signal) === "SL"),
-  };
+const RESULT_SIGNAL_COLUMNS = `
+  id, symbol, display_name, direction, timeframe, entry, entry_price, entry_low, entry_high,
+  tp1, tp2, tp3, sl, status, created_at, final_result,
+  tp1_hit_at, tp2_hit_at, tp3_hit_at, sl_hit_at, closed_at
+`;
+
+const RESULT_CLASS_SQL = `case
+  when tp3_hit_at is not null or status in ('TP3_HIT', 'TP_HIT', 'TP3 Hit', 'TP Hit') then 'TP3'
+  when tp2_hit_at is not null or status in ('TP2_HIT', 'TP2 Hit') then 'TP2'
+  when tp1_hit_at is not null or status in ('TP1_HIT', 'TP1 Hit') then 'TP1'
+  when (sl_hit_at is not null or status in ('SL_HIT', 'SL Hit'))
+    and tp1_hit_at is null and tp2_hit_at is null and tp3_hit_at is null then 'SL'
+  else 'OPEN'
+end`;
+
+async function loadResultSection(section: "TP1" | "TP2" | "TP3" | "SL", fee: number, limit: number | null, offset: number) {
+  const rows = limit == null
+    ? await sql<SignalRow>(
+        `select ${RESULT_SIGNAL_COLUMNS} from signals
+         where ${RESULT_CLASS_SQL} = $1
+         order by created_at desc`,
+        [section],
+      )
+    : await sql<SignalRow>(
+        `select ${RESULT_SIGNAL_COLUMNS} from signals
+         where ${RESULT_CLASS_SQL} = $1
+         order by created_at desc
+         limit $2 offset $3`,
+        [section, limit, offset],
+      );
+  return rows.map((row) => rowToSignal(row, fee));
+}
+
+export async function listResultSections(feePct = DEFAULT_FEE_PCT, page?: { limit?: number; offset?: number }) {
+  const fee = resolveFeePct(feePct);
+  const limit = page?.limit == null ? null : Math.max(1, Math.min(100, Math.floor(page.limit)));
+  const offset = Math.max(0, Math.floor(page?.offset ?? 0));
+  const packed = await cachedRead(`signals:results:${fee}:${limit ?? "all"}:${offset}`, 8_000, async () => {
+    const countRows = await sql<{ section: string; n: string | number }>(
+      `select ${RESULT_CLASS_SQL} as section, count(*) as n from signals
+       group by 1`,
+    );
+    const counts = { TP1: 0, TP2: 0, TP3: 0, SL: 0 };
+    for (const row of countRows) {
+      if (row.section === "TP1" || row.section === "TP2" || row.section === "TP3" || row.section === "SL") {
+        counts[row.section] = Number(row.n) || 0;
+      }
+    }
+    return {
+      sections: {
+        TP1: await loadResultSection("TP1", fee, limit, offset),
+        TP2: await loadResultSection("TP2", fee, limit, offset),
+        TP3: await loadResultSection("TP3", fee, limit, offset),
+        SL: await loadResultSection("SL", fee, limit, offset),
+      },
+      counts,
+      limit,
+      offset,
+    };
+  });
   return {
-    sections,
-    counts: {
-      TP1: sections.TP1.length,
-      TP2: sections.TP2.length,
-      TP3: sections.TP3.length,
-      SL: sections.SL.length,
-    },
+    ...packed,
     rules: {
       classification: "highest_tp_reached",
       tp1: "TP1 was the highest take-profit reached",
@@ -911,5 +1053,9 @@ export async function listTrackerLogs(limit = 200) {
     leveraged_pnl: number | null;
     message: string | null;
     created_at: string | Date;
-  }>(`select * from tracker_logs order by created_at desc limit $1`, [limit]);
+  }>(
+    `select id, cycle_id, signal_id, event_type, checked_price, old_status, new_status, leveraged_pnl, message, created_at
+     from tracker_logs order by created_at desc limit $1`,
+    [limit],
+  );
 }

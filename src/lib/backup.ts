@@ -23,6 +23,23 @@ async function backupDir() {
   return null;
 }
 
+export async function latestBackupMeta() {
+  const rows = await sql<{
+    id: string;
+    created_at: string | Date;
+    day_key: string;
+    path: string | null;
+  }>(`select id, created_at, day_key, path from db_backups order by created_at desc limit 1`);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    createdAt: new Date(row.created_at).toISOString(),
+    dayKey: row.day_key,
+    path: row.path,
+  };
+}
+
 export async function latestBackup() {
   const rows = await sql<{
     id: string;
@@ -59,7 +76,7 @@ export async function runDailyBackupIfDue(force = false) {
 }
 
 async function runDailyBackupIfDueLocked(force = false) {
-  const latest = await latestBackup().catch(() => null);
+  const latest = await latestBackupMeta().catch(() => null);
   const lastAt = latest ? new Date(latest.createdAt).getTime() : 0;
   const today = utcDay();
   if (!force && latest?.dayKey === today) {
@@ -70,8 +87,11 @@ async function runDailyBackupIfDueLocked(force = false) {
   }
 
   const history = await listHistory();
-  const events = await sql(`select * from signal_events order by created_at desc`);
-  const logs = await listTrackerLogs(2000);
+  const events = await sql(
+    `select id, signal_id, event_type, status, hit_price, pnl_percent, created_at
+     from signal_events order by created_at desc limit 2000`,
+  );
+  const logs = await listTrackerLogs(500);
   const createdAt = new Date().toISOString();
   const day = utcDay();
   const payload = {
@@ -99,5 +119,5 @@ async function runDailyBackupIfDueLocked(force = false) {
     message: `Daily backup saved for ${day}`,
     details: { id, path: filePath, total: history.summary.total },
   });
-  return { ran: true, latest: await latestBackup() };
+  return { ran: true, latest: await latestBackupMeta() };
 }

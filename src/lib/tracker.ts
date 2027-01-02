@@ -6,6 +6,7 @@ import { getMinuteKlines, getTickers } from "./mexc";
 import {
   listOpenSignals,
   logEvent,
+  touchSignalCheck,
   updateSignalFromHit,
   writeTrackerLog,
   type SignalRow,
@@ -28,6 +29,7 @@ const globalTracker = globalThis as unknown as {
   umairFxTrackerTimer?: ReturnType<typeof setInterval>;
   umairFxMonitorLock?: boolean;
   umairFxPriceFeed?: PriceFeed | null;
+  umairFxLastMonitorAt?: number;
 };
 
 export function setPriceFeed(feed: PriceFeed | null) {
@@ -72,6 +74,13 @@ export async function runMonitorCycle() {
   if (globalTracker.umairFxMonitorLock) {
     return { checked: 0, updated: 0, events: 0, skipped: true };
   }
+  if (
+    !globalTracker.umairFxPriceFeed &&
+    globalTracker.umairFxLastMonitorAt &&
+    Date.now() - globalTracker.umairFxLastMonitorAt < MONITOR_INTERVAL_MS
+  ) {
+    return { checked: 0, updated: 0, events: 0, skipped: true };
+  }
   globalTracker.umairFxMonitorLock = true;
   const cycleId = `cycle-${new Date().toISOString()}`;
   try {
@@ -86,6 +95,7 @@ export async function runMonitorCycle() {
       await runDailyBackupIfDue().catch((error) => {
         console.error("Daily backup failed", error);
       });
+      globalTracker.umairFxLastMonitorAt = Date.now();
       return { checked: 0, updated: 0, events: 0, skipped: false };
     }
 
@@ -123,6 +133,7 @@ export async function runMonitorCycle() {
     await runDailyBackupIfDue().catch((error) => {
       console.error("Daily backup failed", error);
     });
+    globalTracker.umairFxLastMonitorAt = Date.now();
     return { checked: open.length, updated, events, skipped: false };
   } catch (error) {
     console.error("Monitor cycle failed", error);
@@ -168,6 +179,15 @@ async function checkOne(
     lastPrice,
     markPrice,
   });
+
+  const unchanged =
+    result.status === oldStatus &&
+    result.events.length === 0 &&
+    Number(row.current_price ?? row.last_price ?? row.entry) === result.currentPrice;
+  if (unchanged) {
+    await touchSignalCheck(row.id, result.currentPrice);
+    return { updated: false, events: 0 };
+  }
 
   await writeTrackerLog({
     cycleId,

@@ -14,8 +14,11 @@ export async function GET(request: Request) {
       console.error("Result-section monitor cycle failed", error);
     });
     const fee = resolveFeePct(new URL(request.url).searchParams.get("fee"));
-    const results = await listResultSections(fee);
-    return Response.json({ ...results, feePct: fee });
+    const url = new URL(request.url);
+    const limit = Number(url.searchParams.get("limit") || 40);
+    const offset = Number(url.searchParams.get("offset") || 0);
+    const results = await listResultSections(fee, { limit, offset });
+    return Response.json({ ...results, feePct: fee }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load result sections";
     return Response.json({ error: message }, { status: 503 });

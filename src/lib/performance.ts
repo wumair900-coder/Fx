@@ -209,7 +209,17 @@ export function buildPerformanceReport(signals: HistorySignal[], feePct = DEFAUL
 
 export async function loadPerformanceReport(feePct = DEFAULT_FEE_PCT) {
   const fee = resolveFeePct(feePct);
-  const rows = await sql<SignalRow>(`select * from signals order by created_at desc`);
+  const rows = await sql<SignalRow>(
+    `select id, symbol, display_name, direction, side, timeframe,
+            entry, entry_price, entry_low, entry_high, tp, tp1, tp2, tp3, sl,
+            tp1_pct, tp2_pct, tp3_pct, sl_pct, rr, confidence,
+            leverage, leverage_min, leverage_max, liquidation_price, sl_beyond_liquidation,
+            status, last_price, current_price, hit_price, close_price, pnl_percent, leveraged_pnl,
+            source, origin, day_key, price_scale, grade, confluence, score, risk_reward,
+            tp1_hit_at, tp2_hit_at, tp3_hit_at, sl_hit_at, created_at, updated_at, closed_at,
+            candle_time, last_checked_at, exit_price, fee_pct, close_reason, final_result
+     from signals order by created_at desc`,
+  );
   return buildPerformanceReport(
     rows.map((row) => rowToSignal(row, fee)),
     fee,

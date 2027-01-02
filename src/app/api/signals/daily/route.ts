@@ -1,4 +1,5 @@
-import { attachChartCandles, attachLiveMarket, scanDailySignals } from "@/lib/market";
+import { attachLiveMarket, scanDailySignals } from "@/lib/market";
+import { readHotCache, writeHotCache } from "@/lib/hotCache";
 import { requireSignalAccess } from "@/lib/signalAccess";
 import { enrichDailySignals } from "@/lib/store";
 import { ensureTracker, runMonitorCycle } from "@/lib/tracker";
@@ -25,6 +26,10 @@ export async function GET(request: Request) {
   const tfParam = url.searchParams.get("tf") || "1h";
   const timeframe: Timeframe = TIMEFRAMES.includes(tfParam as Timeframe) ? (tfParam as Timeframe) : "1h";
   const force = url.searchParams.get("refresh") === "1";
+  if (!force) {
+    const cached = readHotCache<Record<string, unknown>>(`signals:daily:${timeframe}`);
+    if (cached) return Response.json(cached, { headers: { "Cache-Control": "private, no-store" } });
+  }
 
   let scanned: Signal[] = [];
   let scanMeta: SourceMeta | null = null;
@@ -62,17 +67,18 @@ export async function GET(request: Request) {
 
   try {
     signals = await attachLiveMarket(signals);
-    signals = await attachChartCandles(signals);
   } catch (error) {
-    console.error("Failed to attach live candles", error);
+    console.error("Failed to attach live market", error);
   }
 
-  return Response.json({
+  const body = {
     signals,
     overview,
     scanned: scannedCount,
     meta: scanMeta ?? fallbackMeta(scanError),
     ...(signals.length ? {} : { message: "No pair met the minimum confluence score on this scan" }),
     ...(scanError && !signals.length ? { error: scanError } : {}),
-  });
+  };
+  if (!force) writeHotCache(`signals:daily:${timeframe}`, body, 8_000);
+  return Response.json(body, { headers: { "Cache-Control": "private, no-store" } });
 }
