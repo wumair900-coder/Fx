@@ -5,6 +5,7 @@ import CandlestickChart from "./CandlestickChart";
 import ErrorBoundary from "./ErrorBoundary";
 import AuthControls, { type SessionUser } from "./AuthControls";
 import BacktestPanel from "./BacktestPanel";
+import BrandLogo from "./BrandLogo";
 import InstallAppButton from "./InstallAppButton";
 import ShareAppButton, { OPEN_SHARE_EVENT } from "./ShareAppButton";
 import SignalCard from "./SignalCard";
@@ -736,7 +737,7 @@ export default function Terminal({
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <img className="brand-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={48} height={48} />
+          <BrandLogo variant="header" />
           <div>
             <h1>UMAIR_FX</h1>
             <p className="paper-notice">No Financial Advice</p>
@@ -1439,13 +1440,15 @@ export default function Terminal({
           {view === "backtest" && <BacktestPanel />}
           {view === "calculator" && <RiskSuite session={session} selected={selected} />}
 
-          <p className="disclaimer">
-            <img className="footer-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={32} height={32} />
-            No Financial Advice. UMAIR_FX signals are automated technical analysis of public MEXC Futures market data for informational purposes only
-            and are not financial advice. Futures trading involves substantial risk of loss. Always verify live prices on
-            MEXC before acting. Data status is labeled Live, Cached, or Fallback and is never silently replaced with
-            synthetic prices.
-          </p>
+          <div className="disclaimer">
+            <BrandLogo variant="footer" />
+            <span>
+              No Financial Advice. UMAIR_FX signals are automated technical analysis of public MEXC Futures market data for informational purposes only
+              and are not financial advice. Futures trading involves substantial risk of loss. Always verify live prices on
+              MEXC before acting. Data status is labeled Live, Cached, or Fallback and is never silently replaced with
+              synthetic prices.
+            </span>
+          </div>
           </ErrorBoundary>
         </main>
       </div>

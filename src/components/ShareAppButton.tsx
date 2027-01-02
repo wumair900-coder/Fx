@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { appShareMessage, copyText, getShareUrl, telegramShareUrl, whatsappShareUrl } from "@/lib/share";
+import BrandLogo from "./BrandLogo";
 
 export const OPEN_SHARE_EVENT = "umair-fx-open-share";
 
@@ -74,7 +75,7 @@ export default function ShareAppButton() {
             >
               <div className="install-card share-card" onClick={(event) => event.stopPropagation()}>
                 <div className="install-brand">
-                  <img className="brand-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={48} height={48} />
+                  <BrandLogo variant="dialog" />
                   <h2 id="share-title">Share UMAIR_FX</h2>
                 </div>
                 <p>Send the live app link to anyone. No login is required.</p>
