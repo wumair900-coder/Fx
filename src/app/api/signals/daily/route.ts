@@ -72,7 +72,7 @@ export async function GET(request: Request) {
     overview,
     scanned: scannedCount,
     meta: scanMeta ?? fallbackMeta(scanError),
-    ...(signals.length ? {} : { message: "No pair scored 75 or higher on this scan" }),
+    ...(signals.length ? {} : { message: "No pair met the minimum confluence score on this scan" }),
     ...(scanError && !signals.length ? { error: scanError } : {}),
   });
 }

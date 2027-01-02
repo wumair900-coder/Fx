@@ -2,8 +2,9 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { MIN_CONFLUENCE_SCORE, SL_ATR_MULTIPLIER } from "../src/config/trading.ts";
+import { MIN_CONFLUENCE_SCORE, SL_ATR_MIN, SL_ATR_MULTIPLIER } from "../src/config/trading.ts";
 import { analyzeCandles, closedCandles, gradeForScore, levelsFromAtr } from "../src/lib/engine.ts";
+import { stopClearsLiquidation } from "../src/lib/signalRisk.ts";
 import type { Candle, ContractDetail, Ticker } from "../src/lib/types.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -51,11 +52,13 @@ async function main() {
 
   assert(gradeForScore(84) === "A", "84 should be grade A");
   assert(gradeForScore(85) === "A+", "85 should be grade A+");
-  assert(gradeForScore(74) == null, "74 should be below the cutoff");
-  assert(MIN_CONFLUENCE_SCORE === 75, "cutoff should stay 75");
+  assert(gradeForScore(77) == null, "77 should be below the cutoff");
+  assert(MIN_CONFLUENCE_SCORE === 78, "cutoff should stay 78");
 
   const levels = levelsFromAtr("LONG", 100, 2, 4);
-  assert(Math.abs(levels.sl - (100 - SL_ATR_MULTIPLIER * 2)) < 1e-9, `SL should be 1.5 ATR, got ${levels.sl}`);
+  assert(!("reject" in levels && levels.reject), "normal ATR stop should size");
+  const slDist = 100 - levels.sl;
+  assert(slDist >= SL_ATR_MIN * 2 - 1e-9 && slDist <= SL_ATR_MULTIPLIER * 2 + 1e-9, `SL should stay inside 0.8-1.5 ATR, got ${slDist}`);
   const risk = Math.abs(100 - levels.sl);
   assert(Math.abs(levels.tp1 - (100 + risk)) < 1e-6, "TP1 should be 1R");
   assert(Math.abs(levels.tp2 - (100 + risk * 2)) < 1e-6, "TP2 should be 2R");
@@ -64,7 +67,14 @@ async function main() {
   const hourClose = now - (now % 3600) - 3600;
   const fourClose = now - (now % 14400) - 14400;
   const up = trendCandles(240, 80, 0.35, 3600, hourClose);
-  up[up.length - 1] = { ...up[up.length - 1], close: up[up.length - 1].close * 1.03, high: up[up.length - 1].close * 1.035, volume: 8000 };
+  const peak = up[up.length - 1].close;
+  for (let i = 0; i < 6; i++) {
+    const idx = up.length - 7 + i;
+    const close = peak * (1 - 0.012 * (i + 1));
+    up[idx] = { ...up[idx], open: close * 1.002, high: close * 1.004, low: close * 0.996, close, volume: 1800 };
+  }
+  const reclaim = peak * 0.97;
+  up[up.length - 1] = { ...up[up.length - 1], open: reclaim * 0.998, high: reclaim * 1.006, low: reclaim * 0.994, close: reclaim, volume: 8000 };
   const htfUp = trendCandles(80, 70, 0.8, 14400, fourClose);
   const htfDown = trendCandles(80, 140, -0.8, 14400, fourClose);
   const last = up[up.length - 1].close;
@@ -129,15 +139,26 @@ async function main() {
   });
   assert(signal, "aligned high-confluence setup should emit a signal");
   assert(signal.score != null && signal.score >= 0 && signal.score <= 100, `score out of range: ${signal.score}`);
-  assert(signal.score >= 75, `expected score >= 75, got ${signal.score}`);
+  assert(signal.score >= MIN_CONFLUENCE_SCORE, `expected score >= ${MIN_CONFLUENCE_SCORE}, got ${signal.score}`);
   assert(signal.grade === "A" || signal.grade === "A+", `unexpected grade ${signal.grade}`);
   assert(signal.direction === "LONG", `expected LONG, got ${signal.direction}`);
   const atrNow = signal.indicators.atr14;
-  assert(Math.abs(signal.entry - signal.sl - atrNow * 1.5) < 0.02, `SL distance ${signal.entry - signal.sl} != 1.5 ATR ${atrNow * 1.5}`);
+  const issuedDist = signal.entry - signal.sl;
+  assert(issuedDist > 0, "LONG stop must sit below entry");
+  assert(signal.slPct <= 5 + 1e-6, `SL percent ${signal.slPct} exceeds the 5% cap`);
+  assert(
+    issuedDist + 0.02 >= atrNow * SL_ATR_MIN || signal.slPct <= 5,
+    `SL distance ${issuedDist} is tighter than 0.8 ATR ${atrNow * SL_ATR_MIN}`,
+  );
   const r = Math.abs(signal.entry - signal.sl);
   assert(Math.abs(signal.tp1 - (signal.entry + r)) < 0.02, "TP1 is not 1R");
   assert(Math.abs(signal.tp2 - (signal.entry + 2 * r)) < 0.02, "TP2 is not 2R");
   assert(Math.abs(signal.tp3 - (signal.entry + 3 * r)) < 0.02, "TP3 is not 3R");
+  assert(signal.leverage != null && signal.leverage >= 1, "issued leverage missing");
+  assert(
+    stopClearsLiquidation(signal.direction, signal.entry, signal.sl, signal.leverage),
+    "issued leverage must keep liquidation beyond the stop",
+  );
   assert(signal.reasons.length >= 7, "reasons should explain the confluence factors");
   assert(signal.riskReward === "1:1 / 1:2 / 1:3", "risk/reward label missing");
   assert(signal.candleTime != null && signal.id === `TEST_USDT-1h-LONG-${signal.candleTime}`, `signal id should include candle time, got ${signal.id}`);

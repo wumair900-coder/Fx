@@ -1,5 +1,6 @@
 import { getAppSettings, scannerRulesFromSettings } from "./settings";
 import { mapLimit, readCache, readDiskCache, withInflight, writeCache } from "./cache";
+import { MIN_CONFLUENCE_SCORE } from "../config/trading";
 import { analyzeCandles, displaySignalStatus, recommendedLeverage, trendFromEmas } from "./engine";
 import {
   getContractDetails,
@@ -417,7 +418,7 @@ async function runDailyScan(timeframe: Timeframe, force: boolean, cacheKey: stri
     }
     const picked = analyzed
       .map((row) => row.signal)
-      .filter((s): s is Signal => s != null && (s.score ?? s.confidence) >= 75);
+      .filter((s): s is Signal => s != null && (s.score ?? s.confidence) >= MIN_CONFLUENCE_SCORE);
     const signals = picked
       .sort(
         (a, b) =>

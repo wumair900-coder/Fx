@@ -7,6 +7,8 @@ Live MEXC Futures scanner and technical signal terminal.
 - Detects active MEXC Futures contracts from the public REST API
 - Labels every payload as Live, Cached, or Fallback
 - Issues 20 to 25 of the strongest signals per rolling 24 hours, with at most one signal per coin in that window
+- Sizes stops from signal-timeframe ATR (0.8–1.5× ATR, hard cap 5% of entry), places the stop beyond nearby support or resistance when that stays inside the cap, and sets leverage so liquidation sits beyond the stop with a buffer
+- Publishes only higher-timeframe-aligned setups that clear the minimum confluence score, volume ratio, RSI, spread, and depth filters
 - Interactive candlestick charts with 1m–1d timeframes, overlays, and price lines
 - Live scanner, whale tracker, open-interest/funding board, market analyst, overview dashboard, and Market Intel (estimated liquidation heatmap, volume delta/CVD, and closed-candle market structure)
 - Permanent TP1 / TP2 / TP3 / stop-loss result sections stored in Postgres

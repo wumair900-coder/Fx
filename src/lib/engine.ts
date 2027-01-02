@@ -5,10 +5,8 @@ import {
   MIN_24H_VOLUME_USDT,
   MIN_CONFLUENCE_SCORE,
   MIN_ORDERBOOK_DEPTH_USDT,
-  SL_ATR_MULTIPLIER,
-  TP_R_MULTIPLES,
-  confluenceWeightTotal,
 } from "../config/trading";
+import { entryFilterReason, leverageForStop, sizeSignalLevels } from "./signalRisk";
 import {
   adx,
   atr,
@@ -100,18 +98,25 @@ export function gradeForScore(score: number): SignalGrade | null {
   return null;
 }
 
-export function levelsFromAtr(direction: Direction, entry: number, atrNow: number, scale: number) {
-  const risk = atrNow * SL_ATR_MULTIPLIER;
-  const sl = roundTo(direction === "LONG" ? entry - risk : entry + risk, scale);
-  const r = Math.abs(entry - sl);
-  const tp = (multiple: number) => roundTo(direction === "LONG" ? entry + r * multiple : entry - r * multiple, scale);
-  return {
-    sl,
-    tp1: tp(TP_R_MULTIPLES[0]),
-    tp2: tp(TP_R_MULTIPLES[1]),
-    tp3: tp(TP_R_MULTIPLES[2]),
-    risk: r,
-  };
+export function levelsFromAtr(
+  direction: Direction,
+  entry: number,
+  atrNow: number,
+  scale: number,
+  structure?: { support?: number; resistance?: number },
+) {
+  const sized = sizeSignalLevels({
+    direction,
+    entry,
+    atr: atrNow,
+    scale,
+    support: structure?.support,
+    resistance: structure?.resistance,
+  });
+  if ("reject" in sized) {
+    return { sl: Number.NaN, tp1: Number.NaN, tp2: Number.NaN, tp3: Number.NaN, risk: Number.NaN, reject: sized.reject };
+  }
+  return sized;
 }
 
 function higherTimeframeTrend(candles: Candle[], asOfSec = Date.now() / 1000): Direction | null {
@@ -351,12 +356,23 @@ export function analyzeCandles(input: {
         ? { direction: "SHORT" as const, eval: shortEval }
         : null;
   if (!chosen) return fail(htf === "LONG" ? "against-4h-short" : "against-4h-long");
+  const filterReason = entryFilterReason({
+    direction: chosen.direction,
+    rsi: rsi14[i],
+    volumeRatio,
+    htf,
+  });
+  if (filterReason) return fail(filterReason);
   const grade = chosen.eval.score >= 85 ? "A+" : chosen.eval.score >= rules.minScore ? "A" : null;
   if (!grade) return fail(`score:${chosen.eval.score}`);
 
   const scale = input.detail.priceScale ?? 4;
   const entry = roundTo(price, scale);
-  const levels = levelsFromAtr(chosen.direction, entry, atr14[i], scale);
+  const levels = levelsFromAtr(chosen.direction, entry, atr14[i], scale, {
+    support: sr.support,
+    resistance: sr.resistance,
+  });
+  if ("reject" in levels && levels.reject) return fail(levels.reject);
   if (chosen.direction === "LONG" && !(levels.sl < entry && levels.tp1 > entry && levels.tp2 > levels.tp1 && levels.tp3 > levels.tp2)) {
     return fail("levels");
   }
@@ -395,7 +411,15 @@ export function analyzeCandles(input: {
   }
 
   const atrPct = (atr14[i] / price) * 100;
-  const recLev = recommendedLeverage(atrPct, input.detail.maxLeverage || 1);
+  const atrLev = recommendedLeverage(atrPct, input.detail.maxLeverage || 1);
+  const recLev = leverageForStop({
+    direction: chosen.direction,
+    entry,
+    sl: levels.sl,
+    maxLeverage: input.detail.maxLeverage || 1,
+    atrCap: atrLev,
+  });
+  if (recLev == null) return fail("liquidation");
   const trendDirection = trendFromEmas(price, ema9[i] || ema20[i], ema21[i] || ema50[i], ema50[i]);
   const analysis = extraReasons.join(". ");
 
@@ -422,7 +446,7 @@ export function analyzeCandles(input: {
     grade,
     confluence: chosen.eval.score,
     score: chosen.eval.score,
-    leverage: DEFAULT_LEVERAGE,
+    leverage: recLev,
     leverageMin: 1,
     leverageMax: Math.max(1, input.detail.maxLeverage || 1),
     reasons: extraReasons,
