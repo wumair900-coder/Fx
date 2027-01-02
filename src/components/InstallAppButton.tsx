@@ -52,7 +52,7 @@ export default function InstallAppButton() {
         <div className="install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title">
           <div className="install-card">
             <div className="install-brand">
-              <img className="brand-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={40} height={40} />
+              <img className="brand-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={48} height={48} />
               <h2 id="install-title">Install UMAIR_FX</h2>
             </div>
             <p>

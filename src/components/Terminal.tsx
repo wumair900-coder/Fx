@@ -736,7 +736,7 @@ export default function Terminal({
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <img className="brand-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={36} height={36} />
+          <img className="brand-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={48} height={48} />
           <div>
             <h1>UMAIR_FX</h1>
             <p className="paper-notice">No Financial Advice</p>
@@ -1044,6 +1044,7 @@ export default function Terminal({
                   </button>
                 </div>
               </div>
+              <ResultSections sections={signalResultSections} counts={resultCounts} collapsible />
               <div className="signal-board">
                 <details className="result-section signal-board-section" open>
                   <summary>
@@ -1089,7 +1090,6 @@ export default function Terminal({
                   ))}
                 </div>
               ) : null}
-              <ResultSections sections={signalResultSections} counts={resultCounts} collapsible />
             </>
           )}
 
@@ -1440,7 +1440,7 @@ export default function Terminal({
           {view === "calculator" && <RiskSuite session={session} selected={selected} />}
 
           <p className="disclaimer">
-            <img className="footer-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={22} height={22} />
+            <img className="footer-logo" src="/logo.png" alt="UMAIR_FX logo, the owner holding a phone" width={32} height={32} />
             No Financial Advice. UMAIR_FX signals are automated technical analysis of public MEXC Futures market data for informational purposes only
             and are not financial advice. Futures trading involves substantial risk of loss. Always verify live prices on
             MEXC before acting. Data status is labeled Live, Cached, or Fallback and is never silently replaced with
