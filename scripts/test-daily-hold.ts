@@ -71,7 +71,7 @@ async function main() {
   const legacyClosed = fakeSignal({
     id: "INJ_USDT-15m-LONG-2026-12-27",
     symbol: "INJ_USDT",
-    sl: 90,
+    sl: 98,
     candleTime: firstCandle - 3600,
   });
   await persistSignals([legacyClosed], "daily");
@@ -83,13 +83,13 @@ async function main() {
   const activeSol = fakeSignal({
     id: "SOL_USDT-15m-LONG-2026-12-27-active",
     symbol: "SOL_USDT",
-    sl: 90,
+    sl: 98,
     candleTime: firstCandle,
   });
   const activeUni = fakeSignal({
     id: "UNI_USDT-15m-LONG-2026-12-27",
     symbol: "UNI_USDT",
-    sl: 90,
+    sl: 98,
     candleTime: firstCandle,
   });
   await persistSignals([activeSol, activeUni], "daily");
@@ -105,7 +105,7 @@ async function main() {
       fakeSignal({
         id: "INJ_USDT-15m-LONG-2026-12-27",
         symbol: "INJ_USDT",
-        sl: 90,
+        sl: 98,
         candleTime: firstCandle - 3600,
       }),
     ],
@@ -117,7 +117,7 @@ async function main() {
   const later = fakeSignal({
     id: "INJ_USDT-15m-LONG-2026-12-27",
     symbol: "INJ_USDT",
-    sl: 91,
+    sl: 98.5,
     tp1: 111,
     candleTime: laterCandle,
     entry: 101,
@@ -133,7 +133,7 @@ async function main() {
   const laterUni = fakeSignal({
     id: "UNI_USDT-15m-LONG-later",
     symbol: "UNI_USDT",
-    sl: 91,
+    sl: 98.5,
     tp1: 111,
     candleTime: laterCandle,
     entry: 101,

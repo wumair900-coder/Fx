@@ -3,6 +3,7 @@ import { currentOwnerId } from "./auth";
 import { sql } from "./db";
 import { canonicalStatus, isOpenStatus, isTpStatus, pnlPercent } from "./hits";
 import { liquidationPrice, netLeveragedPnlPct, resolveLeverage, slBeyondLiquidation } from "./leverage";
+import { publishRejection } from "./signalRisk";
 import { classifyFinalResult } from "./resultSections";
 import { coinOnCooldown, dailyCapReached, selectSignalsForIssue } from "./signalLimits";
 import type { HistorySummary, Signal, SignalEvent, SignalStatus, Timeframe } from "./types";
@@ -590,6 +591,26 @@ export async function persistSignals(signals: Signal[], origin: "daily" | "manua
         ...signal,
         id: candleSignalId(signal.symbol, signal.timeframe, signal.direction, candleTime),
       });
+    } else {
+      const rejection = publishRejection({
+        direction: signal.direction,
+        entry: signal.entry,
+        sl: signal.sl,
+        leverage: resolveLeverage(signal.leverage),
+      });
+      if (rejection) {
+        console.log(
+          JSON.stringify({
+            ts: new Date().toISOString(),
+            scope: "store",
+            event: "signal_rejected",
+            reason: rejection,
+            signalId: signal.id,
+            symbol: signal.symbol,
+          }),
+        );
+        continue;
+      }
     }
 
     const createdAt = signal.timestamp && !Number.isNaN(new Date(signal.timestamp).getTime())

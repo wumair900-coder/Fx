@@ -9,25 +9,32 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-function bar(time: number, close: number, high = close * 1.002, low = close * 0.998, volume = 2000): Candle {
+function bar(time: number, close: number, high = close * 1.003, low = close * 0.997, volume = 2000): Candle {
   return { time, open: close, high, low, close, volume, amount: 2_000_000 };
+}
+
+function wave(count: number, startTime: number, stepSec: number, base: number): Candle[] {
+  const candles: Candle[] = [];
+  let close = base;
+  for (let i = 0; i < count; i++) {
+    const phase = i % 12;
+    close *= phase < 8 ? 1.004 : 0.9935;
+    candles.push(bar(startTime + i * stepSec, close, close * 1.003, close * 0.997, 3000 + i * 5));
+  }
+  return candles;
 }
 
 async function main() {
   const start = 1_700_000_000;
-  const candles: Candle[] = [];
-  for (let i = 0; i < 260; i++) {
-    const close = 100 + i * 0.4;
-    candles.push(bar(start + i * 3600, close, close * 1.01, close * 0.995, 1500 + i * 20));
+  const candles = wave(320, start, 3600, 100);
+  let selloff = candles[candles.length - 1].close;
+  for (let i = 0; i < 24; i++) {
+    selloff *= 0.985;
+    candles.push(bar(start + (320 + i) * 3600, selloff, selloff * 1.002, selloff * 0.99, 4000));
   }
   // Future spike after the walk starts must not change earlier decisions: the engine only sees candles up to i.
   const future = candles.map((candle, index) => (index === 250 ? { ...candle, high: candle.high * 3, close: candle.close * 2 } : candle));
-
-  const htf: Candle[] = [];
-  for (let i = 0; i < 140; i++) {
-    const close = 90 + i * 0.8;
-    htf.push(bar(start - 80 * 14400 + i * 14400, close));
-  }
+  const htf = wave(220, start - 140 * 14400, 14400, 80);
 
   const base = runBacktestOnCandles({
     symbol: "TEST_USDT",
@@ -45,8 +52,9 @@ async function main() {
     leverage: 20,
     feePct: 0.1,
   });
-  const earlyBase = base.trades.filter((trade) => trade.entryTime < new Date((start + 240 * 3600) * 1000).toISOString());
-  const earlyFuture = withFuture.trades.filter((trade) => trade.entryTime < new Date((start + 240 * 3600) * 1000).toISOString());
+  const spikeClose = new Date((start + 250 * 3600 + 3600) * 1000).toISOString();
+  const earlyBase = base.trades.filter((trade) => trade.entryTime < spikeClose && trade.closeTime < spikeClose);
+  const earlyFuture = withFuture.trades.filter((trade) => trade.entryTime < spikeClose && trade.closeTime < spikeClose);
   assert(JSON.stringify(earlyBase) === JSON.stringify(earlyFuture), "future candles changed an earlier backtest decision");
 
   // Force a same-candle conflict by constructing one open trade path through the public runner is hard,
@@ -82,6 +90,7 @@ async function main() {
     leverage: 20,
     feePct: 0,
   });
+  assert(feeRun.trades.length > 0, "quality filters should still allow a synthetic aligned setup to trade");
   if (feeRun.trades.length) {
     assert(feeRun.trades.length === zeroFee.trades.length, "fee should not change which trades close");
     for (let i = 0; i < feeRun.trades.length; i++) {
@@ -96,10 +105,11 @@ async function main() {
   assert(feeRun.volumeNote.includes("amount"), "backtest should state that 24h volume comes from kline amount");
 
   // Same-candle rule: a bar that spans both SL and TP must close as SL.
-  const ruleCandles: Candle[] = [];
-  for (let i = 0; i < 230; i++) {
-    const close = 100 + i * 0.5;
-    ruleCandles.push(bar(start + i * 3600, close, close + 0.2, close - 0.2, 4000));
+  const ruleCandles = wave(320, start, 3600, 100);
+  let ruleSelloff = ruleCandles[ruleCandles.length - 1].close;
+  for (let i = 0; i < 24; i++) {
+    ruleSelloff *= 0.985;
+    ruleCandles.push(bar(start + (320 + i) * 3600, ruleSelloff, ruleSelloff * 1.002, ruleSelloff * 0.99, 4000));
   }
   const ruled = runBacktestOnCandles({
     symbol: "TEST_USDT",
@@ -109,6 +119,7 @@ async function main() {
     leverage: 20,
     feePct: 0,
   });
+  assert(ruled.trades[0], "same-candle rule fixture should close at least one trade");
   if (ruled.trades[0]) {
     const trade = ruled.trades[0];
     const closeIndex = ruleCandles.findIndex((candle) => new Date((candle.time + 3600) * 1000).toISOString() === trade.closeTime);

@@ -188,11 +188,25 @@ const risky = fakeSignal({
   sl: 95,
 });
 await persistSignals([risky], "manual");
-const riskRow = await sql<{ sl_beyond_liquidation: boolean; liquidation_price: number; sl: number }>(
-  "select sl_beyond_liquidation, liquidation_price, sl from signals where id = $1",
-  [risky.id],
+const rejectedRisk = await sql<{ id: string }>("select id from signals where id = $1", [risky.id]);
+assert(!rejectedRisk[0], "new signal with SL beyond liquidation should not be published");
+
+const legacyRisk = fakeSignal({
+  id: "LEGACY_RISK_USDT-1h-LONG-test",
+  symbol: "LEGACY_RISK_USDT",
+  sl: 98,
+});
+await persistSignals([legacyRisk], "manual");
+await sql(
+  `update signals set sl = 95, sl_pct = 5, liquidation_price = $2, sl_beyond_liquidation = true where id = $1`,
+  [legacyRisk.id, liquidationPrice("LONG", 100, 20)],
 );
-assert(riskRow[0], "risk signal missing");
+const riskRow = await sql<{ sl_beyond_liquidation: boolean; liquidation_price: number; sl: number; status: string }>(
+  "select sl_beyond_liquidation, liquidation_price, sl, status from signals where id = $1",
+  [legacyRisk.id],
+);
+assert(riskRow[0], "legacy open risk signal missing");
+assert(riskRow[0].status === "ACTIVE" || riskRow[0].status === "OPEN", "legacy open signal should keep working");
 assert(
   slBeyondLiquidation("LONG", Number(riskRow[0].sl), Number(riskRow[0].liquidation_price)) === true,
   "expected SL beyond liquidation",
@@ -213,7 +227,7 @@ const hold = fakeSignal({
   id: "HOLD_USDT-15m-LONG-open",
   symbol: "HOLD_USDT",
   timeframe: "15m",
-  sl: 90,
+  sl: 98,
   tp1: 110,
   tp2: 111,
   tp3: 112,
@@ -248,7 +262,7 @@ const afterHold = await sql<{
   closed_at: string | Date | null;
 }>("select status, entry, tp1, sl, close_price, closed_at from signals where id = $1", [hold.id]);
 assert(afterHold[0]?.status === "ACTIVE" || afterHold[0]?.status === "OPEN", `signal older than 15m should stay open until TP/SL, got ${afterHold[0]?.status}`);
-assert(Number(afterHold[0]?.entry) === 100 && Number(afterHold[0]?.tp1) === 110 && Number(afterHold[0]?.sl) === 90, "open hold mutated locked levels");
+assert(Number(afterHold[0]?.entry) === 100 && Number(afterHold[0]?.tp1) === 110 && Number(afterHold[0]?.sl) === 98, "open hold mutated locked levels");
 assert(afterHold[0]?.close_price == null, "open signal should not save a time-close price");
 assert(afterHold[0]?.closed_at == null, "open signal should not save closed_at after 15m");
 
@@ -256,7 +270,7 @@ const historicalWin = fakeSignal({
   id: "HISTWIN_USDT-15m-LONG-time",
   symbol: "HISTWIN_USDT",
   timeframe: "15m",
-  sl: 90,
+  sl: 98,
   tp1: 110,
   tp2: 111,
   tp3: 112,
@@ -273,7 +287,7 @@ const historicalLoss = fakeSignal({
   id: "HISTLOSS_USDT-15m-LONG-time",
   symbol: "HISTLOSS_USDT",
   timeframe: "15m",
-  sl: 90,
+  sl: 98,
   tp1: 110,
   tp2: 111,
   tp3: 112,

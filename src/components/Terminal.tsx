@@ -930,7 +930,7 @@ export default function Terminal({
               <div className="toolbar">
                 <div>
                   <h2>Daily Signals</h2>
-                  <p>Each coin gets at most one signal per 24 hours. The app issues 20 to 25 of the strongest signals per rolling day. Only pairs scoring 75 or higher are shown.</p>
+                  <p>Each coin gets at most one signal per 24 hours. The app issues 20 to 25 of the strongest signals per rolling day. Only pairs at or above the minimum confluence score are shown.</p>
                 </div>
                 <div className="controls">
                   <div className="tf">
@@ -987,7 +987,7 @@ export default function Terminal({
               {!loading && !filteredSignals.length ? (
                 <div className="empty">
                   {signalFilter === "all"
-                    ? "No pair scored 75 or higher on this scan. The bar is not lowered and no signal is invented."
+                    ? "No pair met the minimum confluence score on this scan. The bar is not lowered and no signal is invented."
                     : "No saved signals match this filter yet."}
                 </div>
               ) : null}
