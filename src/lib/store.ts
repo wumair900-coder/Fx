@@ -3,6 +3,8 @@ import { currentOwnerId } from "./auth";
 import { sql } from "./db";
 import { canonicalStatus, isOpenStatus, isTpStatus, pnlPercent } from "./hits";
 import { liquidationPrice, netLeveragedPnlPct, resolveLeverage, slBeyondLiquidation } from "./leverage";
+import { classifyFinalResult } from "./resultSections";
+import { coinOnCooldown, dailyCapReached, selectSignalsForIssue } from "./signalLimits";
 import type { HistorySummary, Signal, SignalEvent, SignalStatus, Timeframe } from "./types";
 
 export type SignalRow = {
@@ -63,6 +65,7 @@ export type SignalRow = {
   exit_price: number | null;
   fee_pct: number | null;
   close_reason: string | null;
+  final_result: string | null;
 };
 
 export type HistorySignal = Signal & {
@@ -199,6 +202,13 @@ export function rowToSignal(row: SignalRow, feePct = DEFAULT_FEE_PCT): HistorySi
     createdAt: new Date(row.created_at).toISOString(),
     origin: row.origin,
     closeReason: row.close_reason ?? null,
+    finalResult: row.final_result || classifyFinalResult({
+      status,
+      tp1HitAt: iso(row.tp1_hit_at),
+      tp2HitAt: iso(row.tp2_hit_at),
+      tp3HitAt: iso(row.tp3_hit_at),
+      slHitAt: iso(row.sl_hit_at),
+    }),
   };
 }
 
@@ -255,10 +265,10 @@ async function writeHistorySnapshot(signal: HistorySignal) {
       id, symbol, side, timeframe, entry_price, entry_low, entry_high, sl, tp1, tp2, tp3,
       leverage_min, leverage_max, confidence, rr, status, tp1_hit_at, tp2_hit_at, tp3_hit_at, sl_hit_at,
       hit_price, pnl_percent, current_price, grade, confluence, payload, created_at, updated_at,
-      leverage, liquidation_price, sl_beyond_liquidation, close_price, closed_at, leveraged_pnl, owner_user_id
+      leverage, liquidation_price, sl_beyond_liquidation, close_price, closed_at, leveraged_pnl, owner_user_id, final_result
     ) values (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::jsonb,$27, now(),
-      $28,$29,$30,$31,$32,$33,$34
+      $28,$29,$30,$31,$32,$33,$34,$35
     )
     on conflict (id) do update set
       status = excluded.status,
@@ -278,6 +288,7 @@ async function writeHistorySnapshot(signal: HistorySignal) {
       close_price = excluded.close_price,
       closed_at = excluded.closed_at,
       leveraged_pnl = excluded.leveraged_pnl,
+      final_result = excluded.final_result,
       updated_at = now()`,
     [
       signal.id,
@@ -314,6 +325,7 @@ async function writeHistorySnapshot(signal: HistorySignal) {
       signal.closedAt ?? null,
       signal.leveragedPnlPct ?? null,
       await currentOwnerId(),
+      classifyFinalResult(signal),
     ],
   );
 }
@@ -405,11 +417,11 @@ async function insertSignalRow(signal: Signal, origin: "daily" | "manual", creat
       leverage, leverage_min, leverage_max, liquidation_price, sl_beyond_liquidation,
       reasons, indicators, status, last_price, current_price, source, origin, day_key,
       price_scale, grade, confluence, pnl_percent, leveraged_pnl, created_at, updated_at,
-      candle_time, last_checked_at, fee_pct, owner_user_id, score, tags, risk_reward, factor_breakdown
+      candle_time, last_checked_at, fee_pct, owner_user_id, score, tags, risk_reward, factor_breakdown, final_result
     ) values (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,
       $27::jsonb,$28::jsonb,'ACTIVE',$29,$30,$31,$32,$33,$34,$35,$36,0,0,$37,$37,
-      $38,$37,$39,$40,$41,$42::jsonb,$43,$44::jsonb
+      $38,$37,$39,$40,$41,$42::jsonb,$43,$44::jsonb,'OPEN'
     )
     returning id`,
     [
@@ -503,12 +515,51 @@ export function candleSignalId(symbol: string, timeframe: string, direction: str
 export async function persistSignals(signals: Signal[], origin: "daily" | "manual") {
   const key = dayKey();
   const saved: HistorySignal[] = [];
-  for (const raw of signals) {
+  const limited = await selectSignalsForIssue(signals);
+  for (const skipped of limited.skipped) {
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        scope: "store",
+        event: "signal_limited",
+        reason: skipped.reason,
+        signalId: skipped.signal.id,
+        symbol: skipped.signal.symbol,
+      }),
+    );
+  }
+  for (const raw of limited.accepted) {
     const candleTime = raw.candleTime ?? Math.floor(new Date(raw.timestamp || Date.now()).getTime() / 1000);
     let signal = decorateSignal({
       ...raw,
       candleTime,
     });
+    if (await coinOnCooldown(signal.symbol)) {
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          scope: "store",
+          event: "signal_limited",
+          reason: "coin_cooldown",
+          signalId: signal.id,
+          symbol: signal.symbol,
+        }),
+      );
+      continue;
+    }
+    if (await dailyCapReached()) {
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          scope: "store",
+          event: "signal_limited",
+          reason: "daily_cap",
+          signalId: signal.id,
+          symbol: signal.symbol,
+        }),
+      );
+      break;
+    }
     const candleDup = await sql<{ id: string }>(
       `select id from signals
        where symbol = $1 and timeframe = $2 and candle_time = $3
@@ -658,7 +709,8 @@ export async function updateSignalFromHit(row: SignalRow, patch: {
          last_checked_at = now(),
          exit_price = coalesce($5, exit_price),
          closed_at = case when $12 then coalesce(closed_at, $13::timestamptz, now()) else closed_at end,
-         close_reason = coalesce($14, close_reason)
+         close_reason = coalesce($14, close_reason),
+         final_result = $15
      where id = $1
        and entry = entry and tp1 = tp1 and tp2 = tp2 and tp3 = tp3 and sl = sl`,
     [
@@ -676,6 +728,13 @@ export async function updateSignalFromHit(row: SignalRow, patch: {
       closed,
       patch.closedAt,
       patch.closeReason ?? null,
+      classifyFinalResult({
+        status: patch.status,
+        tp1HitAt: patch.tp1HitAt,
+        tp2HitAt: patch.tp2HitAt,
+        tp3HitAt: patch.tp3HitAt,
+        slHitAt: patch.slHitAt,
+      }),
     ],
   );
   const snapshot = rowToSignal({
@@ -694,6 +753,13 @@ export async function updateSignalFromHit(row: SignalRow, patch: {
     sl_hit_at: patch.slHitAt,
     closed_at: closed ? patch.closedAt ?? row.closed_at ?? new Date().toISOString() : row.closed_at,
     close_reason: patch.closeReason ?? row.close_reason,
+    final_result: classifyFinalResult({
+      status: patch.status,
+      tp1HitAt: patch.tp1HitAt,
+      tp2HitAt: patch.tp2HitAt,
+      tp3HitAt: patch.tp3HitAt,
+      slHitAt: patch.slHitAt,
+    }),
   });
   await writeHistorySnapshot(snapshot);
   return snapshot;
@@ -731,7 +797,7 @@ export function summarize(signals: HistorySignal[]): HistorySummary {
 
 export async function listHistory(feePct = DEFAULT_FEE_PCT) {
   const fee = resolveFeePct(feePct);
-  const rows = await sql<SignalRow>(`select * from signals order by created_at desc limit 400`);
+  const rows = await sql<SignalRow>(`select * from signals order by created_at desc`);
   const signals = rows.map((row) => rowToSignal(row, fee));
   const events = await sql<{
     id: string;
@@ -770,6 +836,32 @@ export async function loadSignalsByDay(key = dayKey(), feePct = DEFAULT_FEE_PCT)
 export async function loadDbSummary(feePct = DEFAULT_FEE_PCT) {
   const history = await listHistory(feePct);
   return history.summary;
+}
+
+export async function listResultSections(feePct = DEFAULT_FEE_PCT) {
+  const history = await listHistory(feePct);
+  const sections = {
+    TP1: history.signals.filter((signal) => classifyFinalResult(signal) === "TP1"),
+    TP2: history.signals.filter((signal) => classifyFinalResult(signal) === "TP2"),
+    TP3: history.signals.filter((signal) => classifyFinalResult(signal) === "TP3"),
+    SL: history.signals.filter((signal) => classifyFinalResult(signal) === "SL"),
+  };
+  return {
+    sections,
+    counts: {
+      TP1: sections.TP1.length,
+      TP2: sections.TP2.length,
+      TP3: sections.TP3.length,
+      SL: sections.SL.length,
+    },
+    rules: {
+      classification: "highest_tp_reached",
+      tp1: "TP1 was the highest take-profit reached",
+      tp2: "TP2 was the highest take-profit reached",
+      tp3: "TP3 was reached",
+      sl: "Stop loss hit and no take-profit was reached",
+    },
+  };
 }
 
 export async function enrichDailySignals(signals: Signal[], timeframe?: Timeframe) {

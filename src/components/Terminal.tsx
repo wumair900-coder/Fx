@@ -20,6 +20,9 @@ import CommunityChat from "./CommunityChat";
 import MembershipPanel from "./MembershipPanel";
 import StoriesPanel from "./StoriesPanel";
 import HomeStories from "./stories/HomeStories";
+import HeroBanner from "./HeroBanner";
+import ResultSections, { type ResultSignal } from "./ResultSections";
+import WalletPanel from "./WalletPanel";
 import { useMexcSocket } from "@/hooks/useMexcSocket";
 import {
   formatChangePct,
@@ -76,6 +79,7 @@ type View =
   | "stories"
   | "chat"
   | "membership"
+  | "wallet"
   | "admin";
 type HistoryFilter = "all" | "active" | "tp" | "sl" | "time" | "LONG" | "SHORT";
 type SignalFilter = "all" | "active" | "tp" | "sl";
@@ -140,6 +144,13 @@ export default function Terminal({
   const [signals, setSignals] = useState<Signal[]>(initialSignals);
   const [listings, setListings] = useState<Listing[]>([]);
   const [history, setHistory] = useState<HistorySignal[]>([]);
+  const [resultSections, setResultSections] = useState<Record<"TP1" | "TP2" | "TP3" | "SL", ResultSignal[]>>({
+    TP1: [],
+    TP2: [],
+    TP3: [],
+    SL: [],
+  });
+  const [paywall, setPaywall] = useState(false);
   const [summary, setSummary] = useState<HistorySummary | null>(null);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [signalFilter, setSignalFilter] = useState<SignalFilter>("all");
@@ -203,6 +214,14 @@ export default function Terminal({
           meta?: SourceMeta;
         }>(res);
         const nextSignals = json.signals || [];
+        if (res.status === 402) {
+          setPaywall(true);
+          signalsRef.current = [];
+          setSignals([]);
+          if (!silent) setError(null);
+          return;
+        }
+        setPaywall(false);
         if (!res.ok) {
           if (signalsRef.current.length) {
             if (!silent) setError(json.error || "Live refresh failed; showing the last available signals");
@@ -312,9 +331,21 @@ export default function Terminal({
       signals?: HistorySignal[];
       summary?: HistorySummary;
     }>(res);
+    if (res.status === 402) {
+      setPaywall(true);
+      setHistory([]);
+      setSummary(null);
+      setResultSections({ TP1: [], TP2: [], TP3: [], SL: [] });
+      return;
+    }
     if (!json.signals || !json.summary) throw new Error(json.error || "History unavailable");
     setHistory(json.signals as HistorySignal[]);
     setSummary(json.summary);
+    const resultsRes = await fetch(`/api/signals/results?fee=${encodeURIComponent(feePct)}`, { cache: "no-store" });
+    const resultsJson = await readJson<{
+      sections?: Record<"TP1" | "TP2" | "TP3" | "SL", ResultSignal[]>;
+    }>(resultsRes);
+    if (resultsJson.sections) setResultSections(resultsJson.sections);
     if (json.error) setError(json.error);
   }, [feePct]);
 
@@ -323,6 +354,12 @@ export default function Terminal({
     try {
       const res = await fetch(`/api/signals/check-hits?fee=${encodeURIComponent(feePct)}`, { cache: "no-store" });
       const json = await readJson<{ error?: string; signals?: HistorySignal[]; summary?: HistorySummary }>(res);
+      if (res.status === 402) {
+        setPaywall(true);
+        setHistory([]);
+        setSummary(null);
+        return;
+      }
       if (!res.ok) throw new Error(json.error || "Hit check failed");
       setHistory((json.signals || []) as HistorySignal[]);
       if (!json.summary) throw new Error("Hit check response did not include database counters");
@@ -488,7 +525,7 @@ export default function Terminal({
     return () => {
       cancelled = true;
     };
-  }, [view, loadMarket, loadSignals, loadHistory, checkLiveHits, loadIntel]);
+  }, [view, session?.id, loadMarket, loadSignals, loadHistory, checkLiveHits, loadIntel]);
 
   useEffect(() => {
     if (view !== "listings") return;
@@ -632,6 +669,8 @@ export default function Terminal({
           <InstallAppButton />
         </div>
       </header>
+
+      <HeroBanner />
 
       <section className="mobile-summary-bar" aria-label="Market and signal summary">
         <span>Pairs <strong className="num">{overview?.pairsDetected ?? "—"}</strong></span>
@@ -827,7 +866,7 @@ export default function Terminal({
           {(
             [
               ["dashboard", "Dashboard"],
-              ["signals", "Daily 10 Signals"],
+              ["signals", "Daily Signals"],
               ["scanner", "Market Scanner"],
               ["charts", "Charts"],
               ["whales", "Whale Tracker"],
@@ -836,6 +875,7 @@ export default function Terminal({
               ["intel", "Market Intel"],
               ["listings", "Listings Explorer"],
               ["history", "Trade History"],
+              ["wallet", "Wallet"],
               ["performance", "Performance"],
               ["calculator", "Risk Suite"],
               ["alerts", "Alerts"],
@@ -854,11 +894,12 @@ export default function Terminal({
 
         <main className="main">
           <ErrorBoundary label="terminal">
-          {error ? <div className="error-banner">{error}. Prices are never invented; retry when MEXC responds.</div> : null}
+          {error && !paywall ? <div className="error-banner">{error}. Prices are never invented; retry when MEXC responds.</div> : null}
           <AnnouncementBanner />
           {view === "stories" && <StoriesPanel session={session} signals={signals} />}
           {view === "chat" && <CommunityChat session={session} />}
           {view === "membership" && <MembershipPanel session={session} />}
+          {view === "wallet" && <WalletPanel session={session} />}
           {view === "admin" && <AdminPanel session={session} />}
 
           {view === "dashboard" && <DashboardView dashboard={dashboard} onOpen={openCoinChart} />}
@@ -877,13 +918,22 @@ export default function Terminal({
           )}
           {view === "intel" && <MarketIntelView listings={listings} preferredSymbol={chartSymbol} />}
 
-          {view === "signals" && (
+          {view === "signals" && paywall ? (
+            <section className="phase3-panel">
+              <h2>Subscription required</h2>
+              <p>Sign in and keep an active paid subscription to receive new signals. When a subscription expires, signal delivery stops until you renew.</p>
+              <button className="btn primary" type="button" onClick={() => setView("membership")}>
+                Open membership
+              </button>
+            </section>
+          ) : null}
+          {view === "signals" && !paywall && (
             <>
               <HomeStories session={session} signals={signals} />
               <div className="toolbar">
                 <div>
                   <h2>Daily Signals</h2>
-                  <p>Only pairs scoring 75 or higher are shown. A+ is 85+, A is 75–84. The bar is not lowered. Score 0–100 is a multi-factor technical confluence score, not a guaranteed win probability.</p>
+                  <p>Each coin gets at most one signal per 24 hours. The app issues 20 to 25 of the strongest signals per rolling day. Only pairs scoring 75 or higher are shown.</p>
                 </div>
                 <div className="controls">
                   <div className="tf">
@@ -1177,8 +1227,18 @@ export default function Terminal({
             </>
           )}
 
-          {view === "history" && (
+          {view === "history" && paywall ? (
+            <section className="phase3-panel">
+              <h2>Subscription required</h2>
+              <p>Result history is available while a paid subscription is active.</p>
+              <button className="btn primary" type="button" onClick={() => setView("membership")}>
+                Open membership
+              </button>
+            </section>
+          ) : null}
+          {view === "history" && !paywall && (
             <>
+              <ResultSections sections={resultSections} />
               <div className="toolbar">
                 <div>
                   <h2>Complete Trade History</h2>
@@ -1323,6 +1383,7 @@ export default function Terminal({
               ["stories", "Stories"],
               ["chat", "Chat"],
               ["membership", "Membership"],
+              ["wallet", "Wallet"],
               ["admin", "Admin"],
             ] as const
           ).map(([id, label]) => (
@@ -1390,7 +1451,7 @@ export default function Terminal({
         </button>
         <button
           type="button"
-          className={moreOpen || ["whales", "derivatives", "analyst", "intel", "listings", "performance", "calculator", "alerts", "backtest", "stories", "chat", "membership", "admin"].includes(view) ? "active" : ""}
+          className={moreOpen || ["whales", "derivatives", "analyst", "intel", "listings", "performance", "calculator", "alerts", "backtest", "stories", "chat", "membership", "wallet", "admin"].includes(view) ? "active" : ""}
           onClick={() => setMoreOpen((open) => !open)}
         >
           More

@@ -143,6 +143,7 @@ export type Signal = {
   lastCheckedAt?: string | null;
   result?: "WIN" | "LOSS" | null;
   closeReason?: string | null;
+  finalResult?: string | null;
   reasons: string[];
   tags?: string[];
   score?: number;

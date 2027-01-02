@@ -21,6 +21,9 @@ async function main() {
   process.env.UMAIR_FX_PGLITE_DIR = await mkdtemp(path.join(tmpdir(), "umair-fx-phase3-"));
   delete process.env.STRIPE_SECRET_KEY;
   delete process.env.CRYPTO_PAYMENT_KEY;
+  delete process.env.NOWPAYMENTS_API_KEY;
+  delete process.env.NOWPAYMENTS_IPN_SECRET;
+  delete process.env.PAYMENT_SANDBOX;
 
   const { persistSignals } = await import("../src/lib/store.ts");
   const { sql } = await import("../src/lib/db.ts");
@@ -228,7 +231,7 @@ async function main() {
   const membershipJson = await json<{ membership?: { currentTier?: string; payment?: { awaitingKeys?: boolean; message?: string } } }>(membership);
   assert(membershipJson.membership?.currentTier === "free", "new users start on Free");
   assert(membershipJson.membership?.payment?.awaitingKeys, "checkout should wait for payment keys");
-  assert(/awaiting Stripe\/crypto payment keys/i.test(membershipJson.membership?.payment?.message || ""), "payment scaffold must say keys are missing");
+  assert(/not configured|awaiting/i.test(membershipJson.membership?.payment?.message || ""), "payment scaffold must say keys are missing");
 
   const checkout = await checkoutRoute.POST(
     new Request("http://local/api/subscriptions/checkout", {

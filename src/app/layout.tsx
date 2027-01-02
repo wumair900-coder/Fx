@@ -4,6 +4,7 @@ import PwaRegister from "@/components/PwaRegister";
 import "./globals.css";
 import "./phase3.css";
 import "./stories.css";
+import "./brand.css";
 
 const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],
