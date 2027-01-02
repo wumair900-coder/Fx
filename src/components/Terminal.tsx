@@ -85,7 +85,13 @@ type SignalFilter = "all" | "active" | "tp" | "sl";
 
 type HistorySignal = Signal & { status: string; createdAt: string };
 
-const REFRESH_SECONDS = 30;
+const REFRESH_SECONDS = 60;
+
+function mergeResults(previous: ResultSignal[], incoming: ResultSignal[]) {
+  const byId = new Map(previous.map((item) => [item.id, item]));
+  for (const item of incoming) byId.set(item.id, item);
+  return [...byId.values()];
+}
 const AUTO_REFRESH_KEY = "umair_fx_auto_refresh_v2";
 const AUTO_REFRESH_EVENT = "umair-fx-auto-refresh";
 
@@ -323,12 +329,13 @@ export default function Terminal({
     if (json.meta) setMeta(json.meta);
   }, [query, scope, sort, tf, minVolume, onlyNew, bias, minChange, funding]);
 
-  const loadHistory = useCallback(async () => {
-    const res = await fetch(`/api/signals/history?fee=${encodeURIComponent(feePct)}`, { cache: "no-store" });
+  const loadHistory = useCallback(async (full = false) => {
+    const res = await fetch(`/api/signals/history?fee=${encodeURIComponent(feePct)}&limit=50&offset=0`, { cache: "no-store" });
     const json = await readJson<{
       error?: string;
       signals?: HistorySignal[];
       summary?: HistorySummary;
+      total?: number;
     }>(res);
     if (res.status === 402) {
       setPaywall(true);
@@ -338,13 +345,59 @@ export default function Terminal({
       return;
     }
     if (!json.signals || !json.summary) throw new Error(json.error || "History unavailable");
-    setHistory(json.signals as HistorySignal[]);
+    setHistory((prev) => {
+      const byId = new Map(prev.map((item) => [item.id, item]));
+      for (const item of json.signals as HistorySignal[]) byId.set(item.id, item);
+      return [...byId.values()].sort((a, b) => Date.parse(b.createdAt || b.timestamp) - Date.parse(a.createdAt || a.timestamp));
+    });
     setSummary(json.summary);
-    const resultsRes = await fetch(`/api/signals/results?fee=${encodeURIComponent(feePct)}`, { cache: "no-store" });
+    const resultsRes = await fetch(`/api/signals/results?fee=${encodeURIComponent(feePct)}&limit=40&offset=0`, { cache: "no-store" });
     const resultsJson = await readJson<{
       sections?: Record<"TP1" | "TP2" | "TP3" | "SL", ResultSignal[]>;
     }>(resultsRes);
-    if (resultsJson.sections) setResultSections(resultsJson.sections);
+    if (resultsJson.sections) {
+      setResultSections((prev) => ({
+        TP1: mergeResults(prev.TP1, resultsJson.sections?.TP1 || []),
+        TP2: mergeResults(prev.TP2, resultsJson.sections?.TP2 || []),
+        TP3: mergeResults(prev.TP3, resultsJson.sections?.TP3 || []),
+        SL: mergeResults(prev.SL, resultsJson.sections?.SL || []),
+      }));
+    }
+    if (full && (json.total ?? 0) > (json.signals?.length ?? 0)) {
+      let offset = json.signals?.length ?? 0;
+      while (offset < (json.total ?? 0)) {
+        const nextRes = await fetch(`/api/signals/history?fee=${encodeURIComponent(feePct)}&limit=50&offset=${offset}`, { cache: "no-store" });
+        const nextJson = await readJson<{ signals?: HistorySignal[] }>(nextRes);
+        const batch = nextJson.signals || [];
+        if (!batch.length) break;
+        setHistory((prev) => {
+          const byId = new Map(prev.map((item) => [item.id, item]));
+          for (const item of batch) byId.set(item.id, item);
+          return [...byId.values()].sort((a, b) => Date.parse(b.createdAt || b.timestamp) - Date.parse(a.createdAt || a.timestamp));
+        });
+        offset += batch.length;
+      }
+      let resultOffset = 40;
+      for (let page = 0; page < 20; page++) {
+        const nextResults = await fetch(`/api/signals/results?fee=${encodeURIComponent(feePct)}&limit=40&offset=${resultOffset}`, { cache: "no-store" });
+        const nextJson = await readJson<{ sections?: Record<"TP1" | "TP2" | "TP3" | "SL", ResultSignal[]>; counts?: Record<"TP1" | "TP2" | "TP3" | "SL", number> }>(nextResults);
+        if (!nextJson.sections) break;
+        setResultSections((prev) => ({
+          TP1: mergeResults(prev.TP1, nextJson.sections?.TP1 || []),
+          TP2: mergeResults(prev.TP2, nextJson.sections?.TP2 || []),
+          TP3: mergeResults(prev.TP3, nextJson.sections?.TP3 || []),
+          SL: mergeResults(prev.SL, nextJson.sections?.SL || []),
+        }));
+        const loaded = Math.max(
+          nextJson.sections.TP1.length,
+          nextJson.sections.TP2.length,
+          nextJson.sections.TP3.length,
+          nextJson.sections.SL.length,
+        );
+        if (loaded < 40) break;
+        resultOffset += 40;
+      }
+    }
     if (json.error) setError(json.error);
   }, [feePct]);
 
@@ -360,7 +413,13 @@ export default function Terminal({
         return;
       }
       if (!res.ok) throw new Error(json.error || "Hit check failed");
-      setHistory((json.signals || []) as HistorySignal[]);
+      setHistory((prev) => {
+        const incoming = (json.signals || []) as HistorySignal[];
+        if (!(json as { partial?: boolean }).partial) return incoming;
+        const byId = new Map(prev.map((item) => [item.id, item]));
+        for (const item of incoming) byId.set(item.id, { ...byId.get(item.id), ...item });
+        return [...byId.values()];
+      });
       if (!json.summary) throw new Error("Hit check response did not include database counters");
       setSummary(json.summary);
       setSignals((prev) =>
@@ -510,7 +569,7 @@ export default function Terminal({
           if (!overviewRef.current) throw err;
         }
         if (view === "signals" || view === "dashboard" || view === "analyst") await loadSignals(false);
-        if (view === "signals" || view === "history" || view === "performance") await loadHistory();
+        if (view === "signals" || view === "history" || view === "performance") await loadHistory(true);
         if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
           await loadIntel().catch(() => undefined);
         }
@@ -540,6 +599,7 @@ export default function Terminal({
   useEffect(() => {
     if (!autoRefresh) return;
     const tick = setInterval(() => {
+      if (document.hidden) return;
       setCountdown((value) => {
         if (value <= 1) {
           if (!autoRefreshInFlight.current) {
@@ -547,7 +607,7 @@ export default function Terminal({
             const jobs: Promise<unknown>[] = [loadMarket().catch(() => undefined), checkLiveHits(true).catch(() => undefined)];
             if (view === "signals" || view === "charts" || view === "dashboard") jobs.push(loadSignals(false, true).catch(() => undefined));
             if (view === "listings") jobs.push(loadListings().catch(() => undefined));
-            if (view === "signals" || view === "history" || view === "performance") jobs.push(loadHistory().catch(() => undefined));
+            if (view === "history" || view === "performance") jobs.push(loadHistory().catch(() => undefined));
             if (["dashboard", "scanner", "whales", "derivatives", "analyst"].includes(view)) {
               jobs.push(loadIntel().catch(() => undefined));
             }
@@ -658,10 +718,10 @@ export default function Terminal({
             type="button"
             onClick={toggleAutoRefresh}
             aria-pressed={autoRefresh}
-            title={autoRefresh ? "Auto 30s Refresh is on" : "Auto 30s Refresh is off"}
+            title={autoRefresh ? "Auto 60s Refresh is on" : "Auto 60s Refresh is off"}
           >
             <i className="dot" />
-            {autoRefresh ? `Auto 30s Refresh ON · ${countdown}s` : "Auto 30s Refresh OFF"}
+            {autoRefresh ? `Auto 60s Refresh ON · ${countdown}s` : "Auto 60s Refresh OFF"}
           </button>
           <AuthControls user={session} onUser={setSession} />
           <ShareAppButton />

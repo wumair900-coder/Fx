@@ -29,15 +29,36 @@ function readNumber(map: Map<string, string>, key: string, fallback: number) {
   return Number.isFinite(value) ? value : fallback;
 }
 
+const SETTINGS_KEYS = [
+  "default_leverage",
+  "default_fee_pct",
+  "min_volume_24h_usdt",
+  "max_spread_pct",
+  "min_depth_usdt",
+  ...WEIGHT_KEYS.map((key) => `weight_${key}`),
+];
+
+const settingsCache = globalThis as unknown as { umairFxSettings?: { value: AppSettings; expiresAt: number } };
+
+export function clearSettingsCache() {
+  settingsCache.umairFxSettings = undefined;
+}
+
 export async function getAppSettings(): Promise<AppSettings> {
-  const rows = await sql<{ key: string; value: string }>(`select key, value from app_settings`);
+  const cached = settingsCache.umairFxSettings;
+  if (cached && Date.now() < cached.expiresAt) return cached.value;
+  const placeholders = SETTINGS_KEYS.map((_, index) => `$${index + 1}`).join(", ");
+  const rows = await sql<{ key: string; value: string }>(
+    `select key, value from app_settings where key in (${placeholders})`,
+    SETTINGS_KEYS,
+  );
   const map = new Map(rows.map((row) => [row.key, row.value]));
   const weights = { ...CONFLUENCE_WEIGHTS } as FactorBreakdown;
   for (const key of WEIGHT_KEYS) {
     weights[key] = readNumber(map, `weight_${key}`, CONFLUENCE_WEIGHTS[key]);
   }
   const fee = resolveFeePct(readNumber(map, "default_fee_pct", DEFAULT_FEE_PCT));
-  return {
+  const settings: AppSettings = {
     defaultLeverage: readNumber(map, "default_leverage", DEFAULT_LEVERAGE) || DEFAULT_LEVERAGE,
     defaultFeePct: fee,
     feePct: fee,
@@ -46,6 +67,8 @@ export async function getAppSettings(): Promise<AppSettings> {
     minDepthUsdt: readNumber(map, "min_depth_usdt", MIN_ORDERBOOK_DEPTH_USDT),
     confluenceWeights: weights,
   };
+  settingsCache.umairFxSettings = { value: settings, expiresAt: Date.now() + 30_000 };
+  return settings;
 }
 
 async function saveSetting(key: string, value: string) {
@@ -92,6 +115,7 @@ export async function updateAppSettings(
   await saveSetting("max_spread_pct", String(next.maxSpreadPct));
   await saveSetting("min_depth_usdt", String(next.minDepthUsdt));
   for (const key of WEIGHT_KEYS) await saveSetting(`weight_${key}`, String(next.confluenceWeights[key]));
+  clearSettingsCache();
   return next;
 }
 

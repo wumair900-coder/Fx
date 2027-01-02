@@ -29,13 +29,15 @@ export default function SignalCard({
   const [tf, setTf] = useState<ChartTimeframe>(signal.timeframe);
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
+  const [detail, setDetail] = useState<Signal | null>(null);
+  const view = detail ?? signal;
   const price = signal.currentPrice ?? signal.lastPrice;
   const pnl = signal.leveragedPnlPct ?? (signal.pnlPercent ?? 0) * (signal.leverage ?? 20);
   const leverage = signal.leverage ?? 20;
   const recommended = signal.recommendedLeverage ?? leverage;
   const duration = signal.expectedDuration ?? EXPECTED_DURATION[signal.timeframe];
   const trend = signal.trendDirection ?? "NEUTRAL";
-  const indicators = signal.indicators ?? ({} as Signal["indicators"]);
+  const indicators = view.indicators ?? ({} as Signal["indicators"]);
 
   function signalShareText() {
     return copySignalText({ ...signal, shareUrl: getShareUrl() });
@@ -143,7 +145,18 @@ export default function SignalCard({
         </ErrorBoundary>
       ) : null}
 
-      <details className="signal-analysis">
+      <details
+        className="signal-analysis"
+        onToggle={(event) => {
+          if (!event.currentTarget.open || detail || (signal.reasons && signal.reasons.length)) return;
+          void fetch(`/api/signals/${encodeURIComponent(signal.id)}`, { cache: "no-store" })
+            .then((res) => res.json() as Promise<{ signal?: Signal }>)
+            .then((json) => {
+              if (json.signal) setDetail(json.signal);
+            })
+            .catch(() => undefined);
+        }}
+      >
         <summary>Indicators & Analysis</summary>
         <div className="status-row">
           <span className="hit-time">Opened: {formatTime(signal.createdAt || signal.timestamp)}</span>
@@ -157,7 +170,7 @@ export default function SignalCard({
         <div className="activity-row" style={{ padding: "0 12px 8px" }}>
           <span className="num">24h Vol ${formatCompact(signal.amount24 ?? 0)}</span>
           <span className={`num ${signal.change24h >= 0 ? "up" : "down"}`}>Move {formatChangePct(signal.change24h)}</span>
-          {(signal.tags?.length ? signal.tags : [
+          {(view.tags?.length ? view.tags : [
             signal.highVolume ? "High Volume" : "",
             signal.fastMover ? "Fast Mover" : "",
             signal.volumeSurge ? "Volume Surge" : "",
@@ -203,9 +216,9 @@ export default function SignalCard({
         </div>
         <div className="confluence-box">
           <strong>Why This Signal</strong>
-          {signal.analysis ? <p className="analysis-copy">{signal.analysis}</p> : null}
+          {view.analysis ? <p className="analysis-copy">{view.analysis}</p> : null}
           <ul className="reasons">
-            {(signal.reasons || []).map((reason) => (
+            {(view.reasons || []).map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
           </ul>

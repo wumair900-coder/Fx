@@ -5,7 +5,7 @@ import { getKlines, getOrderBook, getRecentDeals } from "./mexc";
 import { getMarketSnapshot } from "./market";
 import { buildScannerSnapshot, stampFromMeta } from "./scanner";
 import { buildWhaleAlerts } from "./smartMoney";
-import { loadDbSummary, listHistory } from "./store";
+import { listHistory } from "./store";
 import type {
   AnalystReport,
   DashboardSnapshot,
@@ -118,13 +118,13 @@ export async function loadAnalyst(): Promise<{ analyst: AnalystReport; meta: Sou
 }
 
 export async function loadDashboard(): Promise<{ dashboard: DashboardSnapshot; meta: SourceMeta }> {
-  const [scannerPack, whalePack, derivPack, history, summary] = await Promise.all([
+  const [scannerPack, whalePack, derivPack, history] = await Promise.all([
     loadScanner(),
     loadWhales().catch(() => null),
     loadDerivatives().catch(() => null),
     listHistory().catch(() => null),
-    loadDbSummary().catch(() => null),
   ]);
+  const summary = history?.summary ?? null;
   const signals = history?.signals ?? [];
   const open = signals.filter((item) => ["ACTIVE", "OPEN", "TP1_HIT", "TP2_HIT"].includes(String(item.status || "ACTIVE")));
   const topPerforming = [...signals]
